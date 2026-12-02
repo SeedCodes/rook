@@ -141,7 +141,7 @@ fi
 # ---------------------------------------------------------------------------
 
 echo ""
-printf "${GREEN}⬛ Rook installed successfully!${NC}\n"
+printf '%s\n' "${GREEN}⬛ Rook installed successfully!${NC}"
 echo ""
 echo "  Restart your shell or run:  source ~/.zshrc"
 echo "  Then type:                  rook on"

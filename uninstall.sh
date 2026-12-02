@@ -26,7 +26,7 @@ if [ ! -d "$ROOK_DIR" ] && ! grep -q "$SOURCE_PATTERN" "$HOME/.bashrc" "$HOME/.z
     exit 0
 fi
 
-printf "${YELLOW}This will remove:${NC}\n"
+printf '%s\n' "${YELLOW}This will remove:${NC}"
 echo "  - $ROOK_DIR (all data, recordings, context)"
 echo "  - Source lines from ~/.bashrc and ~/.zshrc"
 echo ""
@@ -77,5 +77,5 @@ fi
 # Done
 # ---------------------------------------------------------------------------
 
-printf "\n${GREEN}⬛ Rook uninstalled successfully.${NC}\n"
+printf '\n%s\n' "${GREEN}⬛ Rook uninstalled successfully.${NC}"
 echo "Restart your shell to apply changes."

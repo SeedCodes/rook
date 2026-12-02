@@ -4,7 +4,6 @@
 
 ROOK_DIR="$HOME/.rook"
 ROOK_INJECT="$ROOK_DIR/inject.pipe"
-ROOK_SUGGESTIONS="$ROOK_DIR/suggestions.log"
 ROOK_ACTIVE=0
 ROOK_INJECT_PID=""
 
@@ -19,7 +18,8 @@ _rook_cmd_log() {
     fi
     local cmd_file="$ROOK_DIR/last_cmd.txt"
     if [ -f "$cmd_file" ]; then
-        local cmd=$(cat "$cmd_file")
+        local cmd
+        cmd=$(cat "$cmd_file")
         rm -f "$cmd_file"
         echo "$(date +%s)|$exit_code|$cmd" >> "$ROOK_DIR/terminal.log"
     fi
@@ -92,12 +92,16 @@ rook_on() {
     if [ -n "$ZSH_VERSION" ]; then
         autoload -Uz add-zsh-hook 2>/dev/null
 
+        # shellcheck disable=SC2154
         if ! (( $+functions[_rook_precmd] )); then
+            # shellcheck disable=SC2317
             _rook_precmd() { _rook_cmd_log $?; _rook_error_hook $?; }
             add-zsh-hook precmd _rook_precmd 2>/dev/null || precmd_functions+=(_rook_precmd)
         fi
 
+        # shellcheck disable=SC2154
         if ! (( $+functions[_rook_preexec] )); then
+            # shellcheck disable=SC2317
             _rook_preexec() { echo "$1" > "$ROOK_DIR/last_cmd.txt"; }
             add-zsh-hook preexec _rook_preexec 2>/dev/null || preexec_functions+=(_rook_preexec)
         fi
@@ -129,7 +133,9 @@ rook_off() {
     fi
 
     if [ -n "$ZSH_VERSION" ]; then
+        # shellcheck disable=SC2206
         precmd_functions=(${precmd_functions:#_rook_precmd})
+        # shellcheck disable=SC2206
         preexec_functions=(${preexec_functions:#_rook_preexec})
     else
         PROMPT_COMMAND="${PROMPT_COMMAND//_rook_error_hook;/}"
@@ -169,8 +175,10 @@ rook() {
         chat)
             # Check if there's a pending error to diagnose
             if [ -f "$ROOK_DIR/last_error_cmd.txt" ] && [ -f "$ROOK_DIR/last_error_code.txt" ]; then
-                local err_cmd=$(cat "$ROOK_DIR/last_error_cmd.txt")
-                local err_code=$(cat "$ROOK_DIR/last_error_code.txt")
+                local err_cmd
+                local err_code
+                err_cmd=$(cat "$ROOK_DIR/last_error_cmd.txt")
+                err_code=$(cat "$ROOK_DIR/last_error_code.txt")
                 rm -f "$ROOK_DIR/last_error_cmd.txt" "$ROOK_DIR/last_error_code.txt"
                 local payload="{\"command\": \"$err_cmd\", \"exit_code\": $err_code, \"stderr\": \"exit code $err_code\"}"
                 echo "$payload" | "$ROOK_DIR/rook" error
@@ -201,7 +209,7 @@ rook() {
                 local query="${1#??}"
                 shift
                 query="$query $*"
-                query=$(echo "$query" | sed 's/^[[:space:]]*//')
+                query="${query#"${query%%[![:space:]]*}"}"
                 "$ROOK_DIR/rook" query "$query"
             else
                 echo "Usage: rook [on|off|scan|query|chat|config|status|update]"
@@ -229,10 +237,12 @@ if [ -n "$ZSH_VERSION" ]; then
         local cmd="$BUFFER"
         if [[ "$cmd" == "??"* ]]; then
             local query="${cmd#??}"
-            query=$(echo "$query" | sed 's/^[[:space:]]*//')
+            query="${query#"${query%%[![:space:]]*}"}"
             if [ -n "$query" ]; then
-                local result=$("$ROOK_DIR/rook" query "$query" 2>/dev/null)
+                local result
+                result=$("$ROOK_DIR/rook" query "$query" 2>/dev/null)
                 BUFFER="$result"
+                # shellcheck disable=SC2034
                 CURSOR=${#BUFFER}
                 return
             fi
