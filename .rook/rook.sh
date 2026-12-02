@@ -94,14 +94,14 @@ rook_on() {
 
         # shellcheck disable=SC2154
         if ! (( $+functions[_rook_precmd] )); then
-            # shellcheck disable=SC2317
+            # shellcheck disable=SC2317,SC2329
             _rook_precmd() { _rook_cmd_log $?; _rook_error_hook $?; }
             add-zsh-hook precmd _rook_precmd 2>/dev/null || precmd_functions+=(_rook_precmd)
         fi
 
         # shellcheck disable=SC2154
         if ! (( $+functions[_rook_preexec] )); then
-            # shellcheck disable=SC2317
+            # shellcheck disable=SC2317,SC2329
             _rook_preexec() { echo "$1" > "$ROOK_DIR/last_cmd.txt"; }
             add-zsh-hook preexec _rook_preexec 2>/dev/null || preexec_functions+=(_rook_preexec)
         fi
