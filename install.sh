@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rook — Installer
-# Creates ~/.rook/, installs deps, sources shell plugin
+# Creates ~/.rook/, builds Rust binary, sources shell plugin
 
 set -euo pipefail
 
@@ -38,16 +38,16 @@ echo "▸ Checking prerequisites..."
 
 missing=()
 
-if ! command -v python3 >/dev/null 2>&1; then
-    missing+=("python3 (Python 3.8+)")
-fi
-
 if ! command -v script >/dev/null 2>&1; then
     missing+=("util-linux (provides 'script')")
 fi
 
 if ! command -v gnome-terminal >/dev/null 2>&1; then
     missing+=("gnome-terminal (for rook chat window)")
+fi
+
+if ! command -v cargo >/dev/null 2>&1; then
+    missing+=("cargo (Rust toolchain)")
 fi
 
 if ! command -v ollama >/dev/null 2>&1; then
@@ -75,31 +75,24 @@ echo "▸ Installing Rook to $ROOK_DIR..."
 mkdir -p "$ROOK_DIR"
 
 cp "$SCRIPT_DIR/.rook/config.json" "$ROOK_DIR/config.json" 2>/dev/null || true
-cp "$SCRIPT_DIR/.rook/requirements.txt" "$ROOK_DIR/requirements.txt"
-cp "$SCRIPT_DIR/.rook/rook.py" "$ROOK_DIR/rook.py"
 cp "$SCRIPT_DIR/.rook/rook.sh" "$ROOK_DIR/rook.sh"
-chmod +x "$ROOK_DIR/rook.py" "$ROOK_DIR/rook.sh"
+chmod +x "$ROOK_DIR/rook.sh"
 
 ok "Files copied"
 
 # ---------------------------------------------------------------------------
-# Python dependencies
+# Build Rust binary
 # ---------------------------------------------------------------------------
 
-echo "▸ Installing Python dependencies..."
+echo "▸ Building Rook binary..."
 
-if command -v pip3 >/dev/null 2>&1; then
-    if pip3 install --user -r "$ROOK_DIR/requirements.txt" 2>/dev/null; then
-        ok "Dependencies installed"
-    elif pip3 install --break-system-packages -r "$ROOK_DIR/requirements.txt" 2>/dev/null; then
-        ok "Dependencies installed"
-    else
-        warn "pip install failed. Run manually:"
-        warn "  pip3 install --user -r $ROOK_DIR/requirements.txt"
-    fi
+if cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"; then
+    cp "$SCRIPT_DIR/target/release/rook" "$ROOK_DIR/rook"
+    chmod +x "$ROOK_DIR/rook"
+    ok "Binary built and installed"
 else
-    warn "pip3 not found. Install Python dependencies manually:"
-    warn "  pip3 install --user -r $ROOK_DIR/requirements.txt"
+    err "cargo build failed"
+    exit 1
 fi
 
 # ---------------------------------------------------------------------------
@@ -137,7 +130,7 @@ add_to_rc "$HOME/.zshrc"
 
 echo "▸ Running initial system scan..."
 
-if python3 "$ROOK_DIR/rook.py" scan; then
+if "$ROOK_DIR/rook" scan; then
     ok "System scan complete"
 else
     warn "System scan failed. Run 'rook scan' manually later."
@@ -148,7 +141,7 @@ fi
 # ---------------------------------------------------------------------------
 
 echo ""
-printf "${GREEN}⬛ Rook installed successfully!${NC}\n"
+printf '%s\n' "${GREEN}⬛ Rook installed successfully!${NC}"
 echo ""
 echo "  Restart your shell or run:  source ~/.zshrc"
 echo "  Then type:                  rook on"

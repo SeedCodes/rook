@@ -5,6 +5,14 @@ All notable changes to Rook will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Rewrote the Rook backend from Python to Rust (`src/main.rs`)
+- Switched install flow to build a local Rust binary with `cargo build --release`
+- Updated shell integration to execute `~/.rook/rook` instead of `rook.py`
+- Replaced Python-based CI checks with Rust formatting, clippy, and test jobs
+
 ## [0.1.0] - 2026-06-02
 
 ### Added

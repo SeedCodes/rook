@@ -26,7 +26,7 @@ if [ ! -d "$ROOK_DIR" ] && ! grep -q "$SOURCE_PATTERN" "$HOME/.bashrc" "$HOME/.z
     exit 0
 fi
 
-printf "${YELLOW}This will remove:${NC}\n"
+printf '%s\n' "${YELLOW}This will remove:${NC}"
 echo "  - $ROOK_DIR (all data, recordings, context)"
 echo "  - Source lines from ~/.bashrc and ~/.zshrc"
 echo ""
@@ -42,7 +42,7 @@ esac
 
 echo "▸ Stopping Rook processes..."
 
-pkill -f "rook.py" 2>/dev/null || true
+pkill -f "$HOME/.rook/rook" 2>/dev/null || true
 pkill -f "script.*recording.log" 2>/dev/null || true
 ok "Processes stopped"
 
@@ -77,5 +77,5 @@ fi
 # Done
 # ---------------------------------------------------------------------------
 
-printf "\n${GREEN}⬛ Rook uninstalled successfully.${NC}\n"
+printf '\n%s\n' "${GREEN}⬛ Rook uninstalled successfully.${NC}"
 echo "Restart your shell to apply changes."

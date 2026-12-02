@@ -1,22 +1,5 @@
-# Python
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
-*.egg-info/
-.pytest_cache/
-.tox/
-.coverage
-htmlcov/
-.mypy_cache/
-.ruff_cache/
-
-# Virtual environments
-venv/
-.venv/
-env/
-ENV/
+# Rust
+/target/
 
 # OS
 .DS_Store
@@ -28,8 +11,6 @@ Thumbs.db
 *.swp
 *.swo
 *~
-*.sublime-project
-*.sublime-workspace
 
 # Rook runtime data
 recording.log
@@ -47,7 +28,5 @@ last_error_code.txt
 .env.local
 
 # Build artifacts
-dist/
 build/
-*.tar.gz
-*.whl
+dist/
