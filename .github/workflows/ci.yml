@@ -13,46 +13,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
       - name: Install shellcheck
         run: sudo apt-get install -y shellcheck
 
       - name: Lint shell scripts
-        run: |
-          shellcheck install.sh uninstall.sh .rook/rook.sh
+        run: shellcheck install.sh uninstall.sh .rook/rook.sh
 
-      - name: Lint Python
-        run: |
-          pip install ruff
-          ruff check .rook/rook.py tests/
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
 
   test:
     name: Test
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ['3.8', '3.9', '3.10', '3.11', '3.12']
-
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r .rook/requirements.txt
-          pip install -r requirements-dev.txt
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Run tests
-        run: python -m pytest tests/ -v
+        run: cargo test --all --verbose
 
   syntax-check:
     name: Bash syntax

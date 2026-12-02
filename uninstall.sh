@@ -42,7 +42,7 @@ esac
 
 echo "▸ Stopping Rook processes..."
 
-pkill -f "rook.py" 2>/dev/null || true
+pkill -f "$HOME/.rook/rook" 2>/dev/null || true
 pkill -f "script.*recording.log" 2>/dev/null || true
 ok "Processes stopped"
 

@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
 [![Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#prerequisites)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/)
+[![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
 [![Tests](https://img.shields.io/badge/tests-34%20passing-brightgreen.svg)](tests/)
 
 ---
@@ -114,7 +114,7 @@ Rook: Edit ~/.nanorc and add: include /usr/share/nano/*.nanorc
 ### Prerequisites
 
 - **Linux** (Ubuntu, Fedora, Arch, etc.)
-- **Python 3.8+**
+- **Rust toolchain (`cargo`)** — required to build during install
 - **`gnome-terminal`** — for the chat window
 - **`script`** — from `util-linux` (preinstalled on most distros)
 - **[Ollama](https://ollama.com/download)** — local AI runtime
@@ -252,7 +252,7 @@ Edit `~/.rook/config.json`:
                     │  rook chat / rook query / ??
                     ▼
         ┌─────────────────────────────────┐
-        │ rook.py                         │
+        │ rook (Rust CLI)                │
         │   • Reads context.json          │
         │   • Reads terminal.log          │
         │   • Reads recording.log         │

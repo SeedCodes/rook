@@ -156,12 +156,12 @@ rook() {
             rook_off
             ;;
         scan)
-            python3 "$ROOK_DIR/rook.py" scan
+            "$ROOK_DIR/rook" scan
             ;;
         query)
             shift
             if [ $# -gt 0 ]; then
-                python3 "$ROOK_DIR/rook.py" query "$*"
+                "$ROOK_DIR/rook" query "$*"
             else
                 echo "Usage: rook query <question>"
             fi
@@ -173,21 +173,21 @@ rook() {
                 local err_code=$(cat "$ROOK_DIR/last_error_code.txt")
                 rm -f "$ROOK_DIR/last_error_cmd.txt" "$ROOK_DIR/last_error_code.txt"
                 local payload="{\"command\": \"$err_cmd\", \"exit_code\": $err_code, \"stderr\": \"exit code $err_code\"}"
-                echo "$payload" | python3 "$ROOK_DIR/rook.py" error
+                echo "$payload" | "$ROOK_DIR/rook" error
             else
                 # Launch a clean shell (zsh -f skips .zshrc, --no-globalrcs skips /etc/zshenv)
                 # so the user's startup banner doesn't leak into the chat REPL.
-                gnome-terminal --title "Rook Chat" -- zsh --no-rcs -c "exec python3 '$ROOK_DIR/rook.py' chat $*"
+                gnome-terminal --title "Rook Chat" -- zsh --no-rcs -c "exec \"$ROOK_DIR/rook\" chat $*"
             fi
             ;;
         config)
-            python3 "$ROOK_DIR/rook.py" config
+            "$ROOK_DIR/rook" config
             ;;
         status)
-            python3 "$ROOK_DIR/rook.py" status
+            "$ROOK_DIR/rook" status
             ;;
         update)
-            python3 "$ROOK_DIR/rook.py" update
+            "$ROOK_DIR/rook" update
             ;;
         "")
             if [ "$ROOK_ACTIVE" = "1" ]; then
@@ -202,7 +202,7 @@ rook() {
                 shift
                 query="$query $*"
                 query=$(echo "$query" | sed 's/^[[:space:]]*//')
-                python3 "$ROOK_DIR/rook.py" query "$query"
+                "$ROOK_DIR/rook" query "$query"
             else
                 echo "Usage: rook [on|off|scan|query|chat|config|status|update]"
                 echo "  rook           — Toggle on/off"
@@ -231,7 +231,7 @@ if [ -n "$ZSH_VERSION" ]; then
             local query="${cmd#??}"
             query=$(echo "$query" | sed 's/^[[:space:]]*//')
             if [ -n "$query" ]; then
-                local result=$(python3 "$ROOK_DIR/rook.py" query "$query" 2>/dev/null)
+                local result=$("$ROOK_DIR/rook" query "$query" 2>/dev/null)
                 BUFFER="$result"
                 CURSOR=${#BUFFER}
                 return

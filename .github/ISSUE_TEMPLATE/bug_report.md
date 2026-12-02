@@ -25,7 +25,7 @@ A clear and concise description of what you expected to happen.
 - Rook version (`rook status`):
 - OS (`echo $OSTYPE`):
 - Shell (`echo $SHELL`):
-- Python version (`python3 --version`):
+- Rust version (`rustc --version`):
 - Ollama version (`ollama --version`):
 - Ollama model (`ollama list`):
 
