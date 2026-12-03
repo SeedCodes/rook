@@ -313,7 +313,7 @@ fn compatible_profile_uses_its_api_prefix_and_lists_models() {
         "demo/model"
     );
     assert_eq!(
-        success(output(home.path(), &["query", "hello"])).trim(),
+        success(output(home.path(), &["query", "Explain something"])).trim(),
         "custom provider reply"
     );
     let requests = server.join().unwrap();
@@ -345,7 +345,7 @@ fn groq_profile_requires_key_and_explicit_remote_failure_confirmation() {
     assert!(success(output(home.path(), &["status"])).contains("https://api.groq.com/openai/v1/"));
     let failed = rook(home.path())
         .env_remove("GROQ_API_KEY")
-        .args(["query", "hello"])
+        .args(["query", "Explain something"])
         .output()
         .unwrap();
     assert!(error(failed).contains("set GROQ_API_KEY"));
@@ -406,6 +406,20 @@ fn observed_activity_is_grounded_and_does_not_require_a_provider() {
         )
     };
 
+    for prompt in [
+        "what i did previously",
+        "Tell me what I ran earlier",
+        "Which commands have I run?",
+        "Where did I go?",
+        "What did I just do?",
+    ] {
+        assert!(
+            question(prompt).contains("Directory after: /tmp/example"),
+            "missed recap intent: {prompt}"
+        );
+    }
+    assert!(question("what did ls show").contains("don't capture stdout or stderr"));
+    assert!(question("who are you").contains("I'm Rook"));
     let recap = question("What did I just do?");
     assert!(recap.contains("cd /tmp/example"));
     assert!(recap.contains("Directory after: /tmp/example"));

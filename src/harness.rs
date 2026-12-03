@@ -153,14 +153,14 @@ fn triage(dir: &Path) -> String {
 }
 
 fn activity_question(text: &str) -> bool {
+    // Match the observation being requested, not a single demo sentence.
+    // The generic advice path does not have access to the session journal.
     [
         "what did i just",
         "what happened just now",
         "what have i been doing",
         "what ive been doing",
         "what ive been running",
-        "summarize my shell",
-        "recap my shell",
         "what i just did",
         "what have i done",
         "what have i run",
@@ -177,16 +177,81 @@ fn activity_question(text: &str) -> bool {
         "show my history",
         "show my terminal history",
         "recap my terminal",
+        "summarize my shell",
+        "recap my shell",
         "what ive done",
-        "what i did in",
+        "what i did",
+        "what i ran",
+        "what i typed",
+        "what i executed",
+        "what was i doing",
+        "where did i go",
+        "where i went",
+        "what paths did i",
+        "what directories did i",
+        "which folder did i",
+        "what command did i",
+        "which commands have i",
+        "what commands have i",
+        "command history for this shell",
+        "commands from this session",
     ]
     .iter()
     .any(|phrase| has(text, phrase))
+        || (["did i", "have i", "i previously", "i just", "i last"]
+            .iter()
+            .any(|phrase| has(text, phrase))
+            && [
+                "run",
+                "type",
+                "execute",
+                "navigate",
+                "change directories",
+                "cd",
+            ]
+            .iter()
+            .any(|word| has(text, word)))
+}
+
+pub fn reset_requested(question: &str) -> bool {
+    matches!(
+        question.trim().to_ascii_lowercase().as_str(),
+        "/reset" | "/clear" | "cls" | "clear"
+    )
 }
 
 pub fn answer(dir: &Path, question: &str, backend: Option<&Backend>) -> Option<String> {
     let trimmed = question.trim();
     let text = normalize(trimmed);
+    if [
+        "who are you",
+        "what are you",
+        "whats your name",
+        "who am i talking to",
+    ]
+    .contains(&text.as_str())
+    {
+        return Some("I'm Rook, your Linux terminal companion. I can recap captured activity from this shell or consult a model for general help. Use /model to see the configured model.".into());
+    }
+    if ["hi", "hey", "hello"].contains(&text.as_str()) {
+        return Some(
+            "Hi, I'm Rook. Ask about this shell, or use /linux for offline command help.".into(),
+        );
+    }
+    if trimmed == "/output"
+        || [
+            "last command output",
+            "output of my last command",
+            "previous command output",
+            "what did ls show",
+            "what did ls print",
+            "what did my command print",
+        ]
+        .iter()
+        .any(|phrase| has(&text, phrase))
+    {
+        return Some("I don't capture stdout or stderr, so I can't tell you what the command printed. Paste the relevant output if you'd like help interpreting it.".into());
+    }
     if trimmed == "/triage"
         || [
             "why did my last command fail",

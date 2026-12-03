@@ -214,7 +214,7 @@ fn chat(dir: &Path, context: bool, question: Vec<String>) -> Result<()> {
 
     if interactive {
         println!(
-            "ROOK  /  {}  /  {}\n/reset clears this conversation • /quit exits",
+            "ROOK  /  {}  /  {}\n/clear clears chat • /activity recaps this shell • /quit exits",
             backend.model,
             if context {
                 "system context on"
@@ -246,9 +246,13 @@ fn chat(dir: &Path, context: bool, question: Vec<String>) -> Result<()> {
         match input.trim() {
             "" => continue,
             "/quit" | "exit" | "quit" => break,
-            "/reset" => {
+            question if harness::reset_requested(question) => {
                 messages.truncate(prefix);
                 if interactive {
+                    if io::stdout().is_terminal() {
+                        print!("\x1b[2J\x1b[H");
+                        io::stdout().flush()?;
+                    }
                     println!("Conversation cleared.");
                 }
             }

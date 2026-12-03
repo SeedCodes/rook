@@ -97,8 +97,9 @@ The tests use a temporary home and a mock Ollama server. They never need a model
 
 ## Grounded answers and offline help
 
-From the shell where you ran `rook on`, ask **“What did I just do?”** or type **`/activity`** in Workbench or chat. Rook answers locally from that shell's captured records. It reports command text, exit status, and the directory after the command; it does not record stdout or stderr and cannot prove what a command changed. Bash capture still follows Bash history settings. Old records lack directory fields, and a shell with no capture can't be reconstructed. `rook history` shows a longer local recap.
+From the shell where you ran `rook on`, ask **“What did I just do?”** or use **F2** in Workbench or **`/activity`** in chat. Rook answers locally from that shell's captured records. It reports command text, exit status, and the directory after the command; it does not record stdout or stderr and cannot prove what a command changed. Bash capture still follows Bash history settings. Old records lack directory fields, and a shell with no capture can't be reconstructed. `rook history` shows a longer local recap.
 
+- `/clear` (also `cls` in chat) resets the conversation without deleting captured activity.
 - `/model` reports the configured model and provider without asking the model to identify itself.
 - `/cwd` reads Rook's current directory.
 - `/triage` previews the last captured failure, gives the usual shell meaning of its exit code when applicable, and points out missing evidence. It does not run anything or call a model.
