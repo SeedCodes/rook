@@ -1,328 +1,96 @@
-# ⬛ Rook
+# Rook
 
-> Your terminal, with memory. A context-aware AI copilot that knows your machine, your commands, and your mistakes.
+**A local-first terminal workbench for Linux.** Ask a question, work through a problem in chat, or diagnose a command that failed in your shell. Rook suggests commands; it never runs them for you.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](CHANGELOG.md)
-[![Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#prerequisites)
-[![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-34%20passing-brightgreen.svg)](tests/)
-
----
-
-## What can it do?
-
-Rook turns your terminal into an AI-powered workbench. It **scans your entire system** on install, **watches everything you do**, and gives you an AI assistant that already knows your machine when you ask for help.
-
-**It knows:**
-- Your OS, kernel, CPU, RAM, disk
-- Every package installed via apt/pip/npm/cargo
-- All running services
-- Your home directory structure
-- Your dotfiles (`.zshrc`, `.gitconfig`, etc.)
-- Every git repo you have
-- All your Docker images
-- Every command you've run (with exit codes)
-- The full output of your last terminal session
-
-**It can:**
-- Diagnose failed commands in one shot
-- Answer questions about your machine without you explaining it
-- Suggest fixes that match your actual installed tools
-- Continue a conversation with full context of what you tried
-- Run completely offline via Ollama
-
----
-
-## Demo
-
-### Debug a failed command — Rook already saw it
-
-```bash
-$ docker run hello-world
-docker: error during connect: cannot connect to daemon
+```text
+$ rook query "How do I see which folders are using the most disk space?"
 $ rook chat
-# → new terminal opens
-you ▸ why did docker fail?
-Rook: The Docker daemon isn't running. On this system (Ubuntu 26.04),
-      start it with: sudo systemctl start docker
-      Then add yourself to the docker group: sudo usermod -aG docker $USER
-```
-
-### Ask about your system — no setup needed
-
-```bash
-$ rook query "what's the best way to free up disk space on this machine?"
-Rook: You have 380G free out of 500G, so disk isn't critical.
-      Top space consumers I can see:
-        - /var/log (~8G, mostly old journal files)
-        - ~/.cache (3.2G, safe to clear)
-        - Docker images: 12.4G total
-      Try: sudo journalctl --vacuum-time=2w  and  docker system prune -a
-```
-
-### Multi-turn chat with full terminal context
-
-```bash
 $ rook on
-$ cat /etc/nginx/sites-enabled/default
-# ... see nginx config ...
-$ nginx -t
-nginx: [emerg] unknown directive "server_nam" in /etc/nginx/sites-enabled/default:42
-$ rook chat
-you ▸ what does that nginx error mean?
-Rook: You have a typo on line 42 — "server_nam" should be "server_name".
-      I can see your config has: server_nam example.com;
-      Fix: change line 42 to read:  server_name example.com;
-
-you ▸ also check for other typos
-Rook: Looking at your config... line 47 has "listen 80 default_servr;" — 
-      another typo, should be "default_server".
+$ git status
+fatal: not a git repository (or any of the parent directories): .git
+$ rook explain
+$ rook off
 ```
 
-### Inline queries — no need to open a window
+## Get started
 
-```bash
-$ ?? find all python files modified in the last day
-Rook: find . -name "*.py" -mtime -1 -type f
+You'll need Linux, a current stable Rust toolchain, and [Ollama](https://ollama.com/download) to get model responses. You can also use Groq or an OpenAI-compatible endpoint without installing Ollama. Neither a desktop environment nor a specific terminal is required.
 
-$ ?? how do I enable syntax highlighting in nano
-Rook: Edit ~/.nanorc and add: include /usr/share/nano/*.nanorc
-```
-
----
-
-## Features
-
-| Feature | Description |
-|---------|-------------|
-| **System scanner** | On install, captures OS, packages, services, projects, dotfiles, git repos, Docker images, venvs, PATH binaries |
-| **Live terminal recording** | When `rook on` is active, every command + output is captured to `recording.log` via `script` |
-| **Structured command log** | Every command logged with timestamp + exit code for precise error correlation |
-| **Error diagnosis** | When a command fails, run `rook chat` — Rook already knows the error |
-| **Local AI** | Powered by [Ollama](https://ollama.com) — no API keys, no cloud, fully private |
-| **Multi-turn chat** | `rook chat` opens a new terminal with conversation memory |
-| **Inline queries** | `?? your question` in any shell prompt for instant answers |
-| **Web search** | Augments queries with current web results when needed (docs, latest versions) |
-| **Shell hooks** | `preexec`/`precmd` capture everything without affecting your workflow |
-| **Zero config** | Works out of the box with `gemma3:1b`; swap to `llama3.2:3b` for smarter responses |
-
----
-
-## Quick Start
-
-### Prerequisites
-
-- **Linux** (Ubuntu, Fedora, Arch, etc.)
-- **Rust toolchain (`cargo`)** — required to build during install
-- **`gnome-terminal`** — for the chat window
-- **`script`** — from `util-linux` (preinstalled on most distros)
-- **[Ollama](https://ollama.com/download)** — local AI runtime
-
-### Install
-
-```bash
+```sh
 git clone https://github.com/SeedCodes/rook.git
 cd rook
 bash install.sh
-```
-
-Restart your shell:
-```bash
-source ~/.zshrc   # or source ~/.bashrc
-```
-
-Pull a model and turn Rook on:
-```bash
+source ~/.rook/rook.sh
 ollama pull gemma3:1b
-rook on
+rook doctor
+rook
+rook query "How do I check free disk space?"
 ```
 
-That's it. Rook is now watching your terminal.
+If `rook doctor` can't reach Ollama, start it with `ollama serve` in another terminal. The installer adds shell integration to existing `.bashrc` and `.zshrc` files, preserves existing configuration, and doesn't start capture or scan the machine. For an install without shell edits, use `bash install.sh --no-shell`; invoke `~/.rook/rook` directly. The binary's `--help` lists all standalone commands.
 
----
+## Workbench
 
-## Usage
+Run `rook` (or `rook workbench`) in an interactive terminal. Use **Tab** to switch between **Chat**, **Last failure**, **Context**, and **Setup**. The header shows the active profile, whether it is remote, and whether capture and context are enabled. Resize to use a narrow terminal. Press **Ctrl+Y** to request a clipboard copy of the first suggested command; it needs terminal OSC 52 support. No suggestion is executed.
 
-| Command | Action |
-|---------|--------|
-| `rook` | Toggle on/off |
-| `rook on` | Turn on + start recording |
-| `rook off` | Turn off |
-| `rook scan` | Re-scan system, rebuild context |
-| `rook query <question>` | Ask a single question (one-shot) |
-| `rook chat` | Open chat in a new terminal (multi-turn) |
-| `?? <question>` | Inline query at any prompt |
-| `rook config` | Edit config in `$EDITOR` |
-| `rook status` | Show current state |
-| `rook update` | Pull latest version |
+## Choose a provider
 
----
+In **Setup**, press **g** for Groq, **a** for a custom OpenAI-compatible endpoint, or **o** for another Ollama profile. Enter a name and model ID, select it with the arrows, and press **Enter** to activate it. Use **t** to test and **m** to choose from models the endpoint lists. Some custom endpoints do not offer a model list; their IDs can be entered directly when creating a profile.
 
-## Real workflows
+For scripts and headless setups:
 
-### 1. Diagnose anything instantly
-
-```bash
-$ apt install dockr
-E: Unable to locate package dockr
-$ rook chat
-you ▸ I tried to install dockr
-Rook: Typo — the package is "docker.io" on Debian/Ubuntu.
-      Try: sudo apt install docker.io
+```sh
+# Set GROQ_API_KEY in your shell first, using your normal secret manager.
+rook providers add fast groq --model YOUR_GROQ_MODEL_ID
+rook providers use fast
+rook providers models
+rook doctor
+rook providers add custom compatible --url https://your-service.example/v1 --model YOUR_MODEL_ID --key-env CUSTOM_API_KEY
+ROOK_PROFILE=custom rook query "How do I show the current Git branch?"
 ```
 
-### 2. Explore your own machine
+Profiles save only the name of the key's environment variable, not the key. Groq uses `GROQ_API_KEY` by default. Rook never switches from local to cloud on its own. Endpoint requests reuse the HTTP client, enforce timeouts and response limits, and do not follow redirects. In Workbench, provider calls run off the UI thread.
 
-```bash
-$ rook query "what services are running on this system?"
-$ rook query "show me my python virtual environments"
-$ rook query "which docker images do I have and how big are they?"
-$ rook query "what's the disk usage of my home directory?"
+## Choose how much Rook sees
+
+| Command | What it does |
+| --- | --- |
+| `rook query "…"` | Sends the question only. |
+| `rook chat` | Opens chat where you already are. Use `/reset` or `/quit`; conversation history lives in memory. |
+| `rook scan` | Saves OS, shell name, architecture, memory size, and scan time locally. |
+| `rook context` | Shows the saved snapshot. Add `--context` to `query`, `chat`, or `explain` to include it. |
+| `rook on` / `rook off` | Starts or stops command capture in the current Bash or Zsh shell. |
+| `rook history` | Shows the most recent captured commands and exit codes from this shell. |
+| `rook explain` | Sends the last failed command and exit code, not the rest of your history. Add `--send` to confirm sharing with a remote provider, or preview and send it in Workbench. |
+| `rook clear --yes` | Clears saved snapshots and capture files for all Rook sessions, including known legacy files. |
+| `rook status` / `rook doctor` | Check local settings and capture state / check provider connectivity and model availability. |
+| `rook config` | Opens the configuration file in `VISUAL` or `EDITOR` (an executable name). |
+
+Capture is off in every new shell. When enabled, it stores command text and exit status under `~/.rook/sessions/`, with a bounded file per shell. **Commands can contain secrets. Turn capture off before typing them.** Bash capture follows Bash history: commands omitted by shell history settings are not recorded. Stop capture in other terminals before clearing if you don't want new data recreated. Rook does not record terminal output, read dotfiles, or collect environment values.
+
+The default Ollama endpoint is `http://localhost:11434`. Remote endpoints require HTTPS. If you customize the built-in Ollama profile to use a remote server, also set `"allow_remote": true` in `config.json`. Creating a named provider profile is its own explicit opt-in. A remote server receives your prompt and whatever context you explicitly include. Rook does not follow HTTP redirects or use proxy environment settings.
+
+## Upgrading from 0.1
+
+Re-run `bash install.sh` from the updated checkout, then open a fresh shell. Existing model and endpoint preferences are preserved; if your previous model is no longer installed, `rook doctor` tells you what to do. Old full-terminal logs and snapshots are not read by this version. To remove them, run `rook clear --yes`.
+
+`rook chat` now opens inline. For quick questions, use `rask "…"` or `rook query "…"` instead of the old Enter-key hook. There is no shell injection, automatic command execution, or automatic system scan.
+
+Use `bash uninstall.sh` to remove the executable and shell integration while keeping your data, or `bash uninstall.sh --purge` to remove configuration and captured data too.
+
+## Development
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked
+shellcheck install.sh uninstall.sh .rook/rook.sh tests/shell-smoke.sh tests/install-smoke.sh
+bash tests/shell-smoke.sh target/debug/rook
+python3 tests/workbench-smoke.py target/debug/rook
+bash tests/install-smoke.sh
 ```
 
-### 3. Learn while you work
+The tests use a temporary home and a mock Ollama server. They never need a model download. The shell smoke test covers Bash and Zsh when installed.
 
-```bash
-$ curl -fsSL https://get.docker.com | sh
-# ... 200 lines of output ...
-$ rook query "explain what that docker install script just did"
-```
-
-### 4. Recover from mistakes
-
-```bash
-$ rm -rf ~/projects/important-thing
-# oh no
-$ rook chat
-you ▸ I just deleted a project folder, can I recover it?
-Rook: If the filesystem is ext4 and you act fast, you might be able to
-      recover files using extundelete. Stop writing to the disk now.
-      Install with: sudo apt install extundelete
-      Then: sudo extundelete /dev/sdaX --restore-directory ~/projects
-```
-
----
-
-## Configuration
-
-Edit `~/.rook/config.json`:
-
-```json
-{
-  "model": "gemma3:1b",
-  "ollama_url": "http://localhost:11434",
-  "web_search": true,
-  "theme": "dark",
-  "scan_on_startup": false,
-  "error_hook": true,
-  "query_prefix": "??"
-}
-```
-
-| Field | Default | Description |
-|-------|---------|-------------|
-| `model` | `gemma3:1b` | Ollama model to use |
-| `ollama_url` | `http://localhost:11434` | Ollama API endpoint |
-| `web_search` | `true` | Augment queries with web search for current info |
-| `query_prefix` | `??` | Inline query prefix |
-| `error_hook` | `true` | Auto-capture failed commands |
-| `scan_on_startup` | `false` | Re-scan on every shell start (slow) |
-
-**Recommended models:**
-- `gemma3:1b` — tiny (815MB), works everywhere, basic reasoning
-- `llama3.2:3b` — better reasoning, 2GB
-- `deepseek-coder:1.3b` — best for code questions, 776MB
-- `llama3.2:1b` — alternative to gemma3, similar size
-
----
-
-## How It Works
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│ Your terminal                                                │
-│  ┌────────────────────────────────────┐                      │
-│  │ You type commands                  │                      │
-│  │   preexec → logs command string    │                      │
-│  │   script   → records full output   │                      │
-│  │   precmd  → logs exit code         │                      │
-│  └────────────────┬───────────────────┘                      │
-└───────────────────┼──────────────────────────────────────────┘
-                    │  rook chat / rook query / ??
-                    ▼
-        ┌─────────────────────────────────┐
-        │ rook (Rust CLI)                │
-        │   • Reads context.json          │
-        │   • Reads terminal.log          │
-        │   • Reads recording.log         │
-        │   • Builds system prompt        │
-        │   • Sends to Ollama (local)     │
-        └────────────────┬────────────────┘
-                         │
-                         ▼
-                ┌─────────────────┐
-                │ Ollama          │
-                │ (local AI)      │
-                │ 127.0.0.1:11434 │
-                └─────────────────┘
-```
-
-1. **System scan** — On install, Rook dumps your machine state to `~/.rook/context.json` (OS, packages, projects, dotfiles, etc.)
-2. **Shell hooks** — `preexec` saves the command, `script` records output, `precmd` saves exit code — all in real time
-3. **AI query** — When you ask, Rook assembles a system prompt with: system context + recent commands + terminal output
-4. **Local inference** — Ollama runs the model locally. Nothing leaves your machine.
-
----
-
-## Troubleshooting
-
-**"ollama: command not found"**
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull gemma3:1b
-```
-
-**"gnome-terminal: command not found"**
-```bash
-sudo apt install gnome-terminal    # Ubuntu/Debian
-sudo dnf install gnome-terminal    # Fedora
-```
-
-**Model gives poor responses**
-Try a bigger model:
-```bash
-ollama pull llama3.2:3b
-# then edit ~/.rook/config.json: "model": "llama3.2:3b"
-```
-
-**Chat window doesn't open**
-Check that you're on X11 or Wayland with XWayland, and that `gnome-terminal` opens manually.
-
-**"Rook recording stopped" appears unexpectedly**
-The `script` session ended (you typed `exit` or the shell process exited). Run `rook on` again.
-
-**Want to clear old recordings?**
-```bash
-rm ~/.rook/recording.log ~/.rook/terminal.log
-```
-
----
-
-## Uninstall
-
-```bash
-bash uninstall.sh
-```
-
-Removes `~/.rook/`, source lines from `.zshrc`/`.bashrc`, and stops all Rook processes.
-
----
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and guidelines.
-
-## License
-
-[MIT](LICENSE) © 2026 SeedCodes
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

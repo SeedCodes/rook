@@ -1,285 +1,96 @@
-#!/usr/bin/env bash
-# Rook — Shell plugin for Bash and Zsh
-# Source this file in your .bashrc or .zshrc
+# shellcheck shell=bash
+# Rook integration: source in interactive Bash or Zsh.
+[ -n "${BASH_VERSION:-}${ZSH_VERSION:-}" ] || return 0
+case $- in *i*) ;; *) return 0 ;; esac
+[ "${_ROOK_SOURCED:-0}" != 1 ] || return 0
+_ROOK_SOURCED=1
+unset ROOK_SESSION ROOK_CAPTURE_ACTIVE
 
-ROOK_DIR="$HOME/.rook"
-ROOK_INJECT="$ROOK_DIR/inject.pipe"
-ROOK_ACTIVE=0
-ROOK_INJECT_PID=""
+_rook_bin() {
+    "${ROOK_HOME:-$HOME/.rook}/rook" "$@"
+}
 
-# ---------------------------------------------------------------------------
-# Command logging — captures every command with timestamp for terminal context
-# ---------------------------------------------------------------------------
-
-_rook_cmd_log() {
-    local exit_code=$1
-    if [ "$ROOK_ACTIVE" != "1" ]; then
-        return
-    fi
-    local cmd_file="$ROOK_DIR/last_cmd.txt"
-    if [ -f "$cmd_file" ]; then
-        local cmd
-        cmd=$(cat "$cmd_file")
-        rm -f "$cmd_file"
-        echo "$(date +%s)|$exit_code|$cmd" >> "$ROOK_DIR/terminal.log"
+_rook_record() {
+    local line=$1 code=$2
+    case "$line" in
+        ''|' '*|rook|rook\ *|rask\ *|\?\?\ *) return 0 ;;
+    esac
+    if ! _rook_bin capture --session "$ROOK_SESSION" --exit-code "$code" -- "$line"; then
+        unset ROOK_CAPTURE_ACTIVE
+        printf '%s\n' 'Rook capture disabled: could not save command history.' >&2
     fi
 }
 
-# ---------------------------------------------------------------------------
-# Inject pipe reader — runs in background, injects commands into shell buffer
-# ---------------------------------------------------------------------------
-
-_rook_inject_loop() {
-    while true; do
-        if [ -r "$ROOK_INJECT" ]; then
-            cmd=$(head -1 "$ROOK_INJECT" 2>/dev/null)
-            if [ -n "$cmd" ]; then
-                tail -n +2 "$ROOK_INJECT" > "$ROOK_INJECT.tmp" 2>/dev/null && mv "$ROOK_INJECT.tmp" "$ROOK_INJECT" 2>/dev/null
-                _rook_inject_cmd "$cmd"
+_rook_bash_precmd() {
+    local code=$? row number
+    if [ "${ROOK_CAPTURE_ACTIVE:-0}" = 1 ]; then
+        row=$(HISTTIMEFORMAT='' builtin history 1)
+        if [[ "$row" =~ ^[[:space:]]*([0-9]+)[[:space:]][[:space:]]*(.*)$ ]]; then
+            number=${BASH_REMATCH[1]}
+            if [ "$number" != "${_ROOK_HISTORY_NUMBER:-}" ]; then
+                _ROOK_HISTORY_NUMBER=$number
+                _rook_record "${BASH_REMATCH[2]}" "$code"
             fi
         fi
-        sleep 0.2
-    done
-}
-
-_rook_inject_cmd() {
-    local cmd="$1"
-    if [ -n "$ZSH_VERSION" ]; then
-        print -z "$cmd"
-    elif [ -n "$BASH_VERSION" ]; then
-        READLINE_LINE="$cmd"
-        READLINE_POINT=${#cmd}
     fi
+    return "$code"
 }
 
-# ---------------------------------------------------------------------------
-# Error hook — runs after every command, writes suggestion to file
-# ---------------------------------------------------------------------------
+# Zsh calls these hooks itself in the foreground shell.
+# shellcheck disable=SC2317,SC2329
+_rook_zsh_preexec() {
+    _ROOK_LAST_COMMAND=$1
+}
 
-_rook_error_hook() {
-    local exit_code=$1
-    if [ "$ROOK_ACTIVE" != "1" ]; then
+# shellcheck disable=SC2317,SC2329
+_rook_zsh_precmd() {
+    local code=$?
+    if [ "${ROOK_CAPTURE_ACTIVE:-0}" = 1 ]; then
+        _rook_record "${_ROOK_LAST_COMMAND:-}" "$code"
+    fi
+    _ROOK_LAST_COMMAND=''
+    return 0
+}
+
+_rook_on() {
+    if [ "${ROOK_CAPTURE_ACTIVE:-0}" = 1 ]; then
+        printf '%s\n' 'Rook capture is already on in this shell.'
         return
     fi
-    if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 130 ]; then
-        local last_cmd=""
-        if [ -n "$ZSH_VERSION" ]; then
-            last_cmd=$(fc -ln -1 2>/dev/null | sed 's/^[[:space:]]*//')
+    if [ -n "${BASH_VERSION:-}" ] && ! shopt -qo history; then
+        printf '%s\n' 'Enable Bash history with set -o history before running rook on.' >&2
+        return 1
+    fi
+    if [ "${_ROOK_HOOKS_READY:-0}" != 1 ]; then
+        if [ -n "${ZSH_VERSION:-}" ]; then
+            autoload -Uz add-zsh-hook
+            add-zsh-hook preexec _rook_zsh_preexec || return 1
+            add-zsh-hook precmd _rook_zsh_precmd || return 1
         else
-            last_cmd=$(history 1 | sed 's/^[ ]*[0-9]*[ ]*//')
+            # Accept existing scalar and indexed-array PROMPT_COMMAND forms.
+            PROMPT_COMMAND=(_rook_bash_precmd "${PROMPT_COMMAND[@]}")
         fi
-        # Save error info for rook chat to pick up
-        echo "$last_cmd" > "$ROOK_DIR/last_error_cmd.txt"
-        echo "$exit_code" > "$ROOK_DIR/last_error_code.txt"
-        echo "Rook: run 'rook chat' for fix"
+        _ROOK_HOOKS_READY=1
     fi
+    ROOK_SESSION=${ROOK_SESSION:-"$$-${RANDOM}-${RANDOM}"}
+    ROOK_CAPTURE_ACTIVE=1
+    export ROOK_SESSION ROOK_CAPTURE_ACTIVE
+    printf '%s\n' 'Rook capture is on for this shell. Commands only; use rook off before typing secrets.'
 }
-
-# ---------------------------------------------------------------------------
-# Toggle on/off
-# ---------------------------------------------------------------------------
-
-rook_on() {
-    ROOK_ACTIVE=1
-
-    if [ ! -p "$ROOK_INJECT" ]; then
-        mkfifo "$ROOK_INJECT" 2>/dev/null
-    fi
-
-    _rook_inject_loop &
-    ROOK_INJECT_PID=$!
-
-    if [ -n "$ZSH_VERSION" ]; then
-        autoload -Uz add-zsh-hook 2>/dev/null
-
-        # shellcheck disable=SC2154
-        if ! (( $+functions[_rook_precmd] )); then
-            # shellcheck disable=SC2317,SC2329
-            _rook_precmd() { _rook_cmd_log $?; _rook_error_hook $?; }
-            add-zsh-hook precmd _rook_precmd 2>/dev/null || precmd_functions+=(_rook_precmd)
-        fi
-
-        # shellcheck disable=SC2154
-        if ! (( $+functions[_rook_preexec] )); then
-            # shellcheck disable=SC2317,SC2329
-            _rook_preexec() { echo "$1" > "$ROOK_DIR/last_cmd.txt"; }
-            add-zsh-hook preexec _rook_preexec 2>/dev/null || preexec_functions+=(_rook_preexec)
-        fi
-    else
-        if [[ "$PROMPT_COMMAND" != *"_rook_error_hook"* ]]; then
-            PROMPT_COMMAND="_rook_error_hook \$?;${PROMPT_COMMAND}"
-        fi
-    fi
-
-    # Start terminal recording via script (creates a subshell that is recorded)
-    if [ -z "$ROOK_RECORDING_SESSION" ]; then
-        touch "$ROOK_DIR/recording_active"
-        export ROOK_RECORDING_SESSION=1
-        echo "Rook recording started"
-        script -q --flush -O "$ROOK_DIR/recording.log"
-        rm -f "$ROOK_DIR/recording_active"
-        echo "Rook recording stopped"
-    fi
-
-    echo "Rook is watching"
-}
-
-rook_off() {
-    ROOK_ACTIVE=0
-
-    if [ -n "$ROOK_INJECT_PID" ]; then
-        kill "$ROOK_INJECT_PID" 2>/dev/null
-        ROOK_INJECT_PID=""
-    fi
-
-    if [ -n "$ZSH_VERSION" ]; then
-        # shellcheck disable=SC2206
-        precmd_functions=(${precmd_functions:#_rook_precmd})
-        # shellcheck disable=SC2206
-        preexec_functions=(${preexec_functions:#_rook_preexec})
-    else
-        PROMPT_COMMAND="${PROMPT_COMMAND//_rook_error_hook;/}"
-    fi
-
-    rm -f "$ROOK_DIR/recording_active"
-    rm -f "$ROOK_DIR/last_cmd.txt"
-    rm -f "$ROOK_DIR/last_error_cmd.txt"
-    rm -f "$ROOK_DIR/last_error_code.txt"
-
-    echo "Rook offline"
-}
-
-# ---------------------------------------------------------------------------
-# Main command dispatcher
-# ---------------------------------------------------------------------------
 
 rook() {
     case "${1:-}" in
-        on)
-            rook_on
-            ;;
+        on) _rook_on ;;
         off)
-            rook_off
+            unset ROOK_CAPTURE_ACTIVE
+            printf '%s\n' 'Rook capture is off for this shell.'
             ;;
-        scan)
-            "$ROOK_DIR/rook" scan
-            ;;
-        query)
-            shift
-            if [ $# -gt 0 ]; then
-                "$ROOK_DIR/rook" query "$*"
-            else
-                echo "Usage: rook query <question>"
-            fi
-            ;;
-        chat)
-            # Check if there's a pending error to diagnose
-            if [ -f "$ROOK_DIR/last_error_cmd.txt" ] && [ -f "$ROOK_DIR/last_error_code.txt" ]; then
-                local err_cmd
-                local err_code
-                err_cmd=$(cat "$ROOK_DIR/last_error_cmd.txt")
-                err_code=$(cat "$ROOK_DIR/last_error_code.txt")
-                rm -f "$ROOK_DIR/last_error_cmd.txt" "$ROOK_DIR/last_error_code.txt"
-                local payload="{\"command\": \"$err_cmd\", \"exit_code\": $err_code, \"stderr\": \"exit code $err_code\"}"
-                echo "$payload" | "$ROOK_DIR/rook" error
-            else
-                # Launch a clean shell (zsh -f skips .zshrc, --no-globalrcs skips /etc/zshenv)
-                # so the user's startup banner doesn't leak into the chat REPL.
-                gnome-terminal --title "Rook Chat" -- zsh --no-rcs -c "exec \"$ROOK_DIR/rook\" chat $*"
-            fi
-            ;;
-        config)
-            "$ROOK_DIR/rook" config
-            ;;
-        status)
-            "$ROOK_DIR/rook" status
-            ;;
-        update)
-            "$ROOK_DIR/rook" update
-            ;;
-        "")
-            if [ "$ROOK_ACTIVE" = "1" ]; then
-                rook_off
-            else
-                rook_on
-            fi
-            ;;
-        *)
-            if [[ "$1" == "??"* ]]; then
-                local query="${1#??}"
-                shift
-                query="$query $*"
-                query="${query#"${query%%[![:space:]]*}"}"
-                "$ROOK_DIR/rook" query "$query"
-            else
-                echo "Usage: rook [on|off|scan|query|chat|config|status|update]"
-                echo "  rook           — Toggle on/off"
-                echo "  rook on        — Turn on + start recording"
-                echo "  rook off       — Turn off"
-                echo "  rook scan      — Re-scan system"
-                echo "  rook query     — Ask a question"
-                echo "  rook chat      — Open chat with terminal context"
-                echo "  rook config    — Edit config"
-                echo "  rook status    — Show status"
-                echo "  rook update    — Update Rook"
-            fi
-            ;;
+        "") _rook_bin ;;
+        *) _rook_bin "$@" ;;
     esac
 }
 
-# ---------------------------------------------------------------------------
-# Zsh ZLE hook for ?? prefix
-# ---------------------------------------------------------------------------
-
-if [ -n "$ZSH_VERSION" ]; then
-    _rook_zle_handler() {
-        setopt LOCAL_OPTIONS NO_NOMATCH
-        local cmd="$BUFFER"
-        if [[ "$cmd" == "??"* ]]; then
-            local query="${cmd#??}"
-            query="${query#"${query%%[![:space:]]*}"}"
-            if [ -n "$query" ]; then
-                local result
-                result=$("$ROOK_DIR/rook" query "$query" 2>/dev/null)
-                BUFFER="$result"
-                # shellcheck disable=SC2034
-                CURSOR=${#BUFFER}
-                return
-            fi
-        fi
-        zle .accept-line
-    }
-    zle -N _rook_zle_handler
-    bindkey '^M' _rook_zle_handler 2>/dev/null
-fi
-
-# ---------------------------------------------------------------------------
-# Auto-activation for recording sessions
-# When rook on starts script, the inner shell sources this file.
-# The recording_active flag tells us to auto-enable hooks.
-# ---------------------------------------------------------------------------
-
-if [ -f "$ROOK_DIR/recording_active" ]; then
-    ROOK_ACTIVE=1
-
-    if [ -n "$ZSH_VERSION" ]; then
-        autoload -Uz add-zsh-hook 2>/dev/null
-
-        # Set up precmd for command logging + error hook
-        if ! (( $+functions[_rook_precmd] )); then
-            _rook_precmd() { _rook_cmd_log $?; _rook_error_hook $?; }
-            add-zsh-hook precmd _rook_precmd 2>/dev/null || precmd_functions+=(_rook_precmd)
-        fi
-
-        # Set up preexec for command capture
-        if ! (( $+functions[_rook_preexec] )); then
-            _rook_preexec() { echo "$1" > "$ROOK_DIR/last_cmd.txt"; }
-            add-zsh-hook preexec _rook_preexec 2>/dev/null || preexec_functions+=(_rook_preexec)
-        fi
-    fi
-fi
-
-# Auto-create inject pipe on source
-if [ ! -p "$ROOK_INJECT" ]; then
-    mkfifo "$ROOK_INJECT" 2>/dev/null
-fi
+# A literal ? is a shell glob, so use this short function instead of overriding Enter.
+rask() {
+    _rook_bin query "$@"
+}

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+- Added the four-view terminal Workbench with command previews and explicit clipboard copy.
+- Added named Ollama, Groq, and custom OpenAI-compatible profiles, secure key references, model selection, and connection checks.
+
+- Rebuilt the CLI around inline chat, one-shot questions, and opt-in failure diagnosis.
+- Added `doctor`, inspectable system context and history, and explicit data clearing.
+- Removed execution of model-generated commands, terminal recording, shell injection, and automatic system scans.
+- Made Ollama local by default; remote HTTPS endpoints require explicit opt-in.
+- Simplified installation and protected existing configuration on upgrade.
+- Added CLI and shell integration coverage that does not need a live model.
+
 All notable changes to Rook will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),

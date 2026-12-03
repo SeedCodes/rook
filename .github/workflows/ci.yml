@@ -17,7 +17,7 @@ jobs:
         run: sudo apt-get install -y shellcheck
 
       - name: Lint shell scripts
-        run: shellcheck install.sh uninstall.sh .rook/rook.sh
+        run: shellcheck install.sh uninstall.sh .rook/rook.sh tests/shell-smoke.sh tests/install-smoke.sh
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -28,7 +28,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
   test:
     name: Test
@@ -40,7 +40,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run tests
-        run: cargo test --all --verbose
+        run: cargo test --locked --all --verbose
 
   syntax-check:
     name: Bash syntax
@@ -53,3 +53,15 @@ jobs:
           bash -n install.sh
           bash -n uninstall.sh
           bash -n .rook/rook.sh
+
+  shell-integration:
+    name: Bash and Zsh integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y zsh
+      - run: cargo build --locked
+      - run: bash tests/shell-smoke.sh target/debug/rook
+      - run: python3 tests/workbench-smoke.py target/debug/rook
+      - run: bash tests/install-smoke.sh
