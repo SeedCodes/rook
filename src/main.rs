@@ -1,4 +1,5 @@
 mod backend;
+mod harness;
 mod providers;
 mod state;
 mod workbench;
@@ -80,6 +81,8 @@ enum Commands {
         session: String,
         #[arg(long, allow_hyphen_values = true)]
         exit_code: i32,
+        #[arg(long)]
+        cwd: Option<String>,
         #[arg(last = true)]
         command: String,
     },
@@ -180,8 +183,16 @@ fn ask(
     event: Option<Event>,
     remote_confirmed: bool,
 ) -> Result<()> {
+    // Built-in facts work even without an API key or usable provider.
+    let backend = Profiles::load(dir).and_then(|profiles| profiles.backend(dir, None));
+    if event.is_none() {
+        if let Some(answer) = harness::answer(dir, &question, backend.as_ref().ok()) {
+            println!("{answer}");
+            return Ok(());
+        }
+    }
     let snapshot = load_context(dir, context)?;
-    let backend = Profiles::load(dir)?.backend(dir, None)?;
+    let backend = backend?;
     if event.is_some() && !backend.local && !remote_confirmed {
         return Err(
             "remote failure sharing needs confirmation; review it in rook workbench or pass --send"
@@ -189,7 +200,7 @@ fn ask(
         );
     }
     let mut messages = backend::messages(snapshot.as_ref(), event.as_ref())?;
-    messages.push(Message::new("user", question));
+    messages.push(Message::new("user", harness::augment(&question)));
     println!("{}", backend.ask(&messages)?);
     Ok(())
 }
@@ -242,7 +253,11 @@ fn chat(dir: &Path, context: bool, question: Vec<String>) -> Result<()> {
                 }
             }
             question => {
-                messages.push(Message::new("user", question.into()));
+                if let Some(answer) = harness::answer(dir, question, Some(&backend)) {
+                    println!("{answer}");
+                    continue;
+                }
+                messages.push(Message::new("user", harness::augment(question)));
                 match backend.ask(&messages) {
                     Ok(answer) => {
                         if interactive {
@@ -312,9 +327,6 @@ fn run(command: Option<Commands>) -> Result<()> {
             let session = active_session()?;
             let event = state::latest_failure(&dir, &session)?
                 .ok_or("no failed commands captured in this shell; run rook on before reproducing the error")?;
-            eprintln!(
-                "Sending the last failed command and exit code to the configured Ollama server."
-            );
             ask(&dir, context, "Diagnose the captured failed command. Use the exit code as a clue, not as proof. Ask for missing output if needed.".into(), Some(event), send)?;
         }
         Commands::Scan => {
@@ -325,19 +337,7 @@ fn run(command: Option<Commands>) -> Result<()> {
             Some(snapshot) => println!("{}", serde_json::to_string_pretty(&snapshot)?),
             None => println!("No snapshot saved. Run rook scan to create one."),
         },
-        Commands::History => {
-            let session = active_session()?;
-            let history = state::events(&dir, &session, 20)?;
-            if history.is_empty() {
-                println!("No commands captured in this shell.");
-            }
-            for event in history {
-                println!(
-                    "{}  exit {:>3}  {}",
-                    event.at, event.exit_code, event.command
-                );
-            }
-        }
+        Commands::History => println!("{}", harness::activity(&dir, 20)),
         Commands::Clear { yes } => {
             if !yes {
                 return Err("this removes saved history and context for all shells; run rook clear --yes to confirm".into());
@@ -391,9 +391,10 @@ fn run(command: Option<Commands>) -> Result<()> {
         Commands::Capture {
             session,
             exit_code,
+            cwd,
             command,
         } => {
-            state::record(&dir, &session, &command, exit_code)?;
+            state::record(&dir, &session, &command, exit_code, cwd.as_deref())?;
         }
     }
     Ok(())

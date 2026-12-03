@@ -143,6 +143,8 @@ pub struct Event {
     pub command: String,
     pub exit_code: i32,
     pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd_after: Option<String>,
 }
 
 pub fn printable(text: &str, limit: usize) -> String {
@@ -169,7 +171,13 @@ pub fn event_path(dir: &Path, session: &str) -> io::Result<PathBuf> {
     Ok(dir.join("sessions").join(format!("{session}.jsonl")))
 }
 
-pub fn record(dir: &Path, session: &str, command: &str, exit_code: i32) -> io::Result<()> {
+pub fn record(
+    dir: &Path,
+    session: &str,
+    command: &str,
+    exit_code: i32,
+    cwd: Option<&str>,
+) -> io::Result<()> {
     if command.trim().is_empty() || command.starts_with(' ') {
         return Ok(());
     }
@@ -187,6 +195,7 @@ pub fn record(dir: &Path, session: &str, command: &str, exit_code: i32) -> io::R
         command: printable(command, EVENT_BYTES),
         exit_code,
         at: Local::now().to_rfc3339(),
+        cwd_after: cwd.map(|path| printable(path, 1024)),
     };
     let mut row = serde_json::to_vec(&event)?;
     row.push(b'\n');

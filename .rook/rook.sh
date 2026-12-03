@@ -15,7 +15,7 @@ _rook_record() {
     case "$line" in
         ''|' '*|rook|rook\ *|rask\ *|\?\?\ *) return 0 ;;
     esac
-    if ! _rook_bin capture --session "$ROOK_SESSION" --exit-code "$code" -- "$line"; then
+    if ! _rook_bin capture --session "$ROOK_SESSION" --exit-code "$code" --cwd="$PWD" -- "$line"; then
         unset ROOK_CAPTURE_ACTIVE
         printf '%s\n' 'Rook capture disabled: could not save command history.' >&2
     fi
@@ -75,7 +75,7 @@ _rook_on() {
     ROOK_SESSION=${ROOK_SESSION:-"$$-${RANDOM}-${RANDOM}"}
     ROOK_CAPTURE_ACTIVE=1
     export ROOK_SESSION ROOK_CAPTURE_ACTIVE
-    printf '%s\n' 'Rook capture is on for this shell. Commands only; use rook off before typing secrets.'
+    printf '%s\n' 'Rook capture is on: commands, exit codes and directories, not output. Use rook off before typing secrets.'
 }
 
 rook() {

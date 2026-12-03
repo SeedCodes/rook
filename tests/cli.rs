@@ -375,3 +375,116 @@ fn groq_profile_requires_key_and_explicit_remote_failure_confirmation() {
         .unwrap()
         .contains("gsk_"));
 }
+
+#[test]
+fn observed_activity_is_grounded_and_does_not_require_a_provider() {
+    let home = TempDir::new().unwrap();
+    config(home.path(), "http://127.0.0.1:1", false);
+    capture(home.path(), "88", "0", "legacy row");
+    success(output(
+        home.path(),
+        &[
+            "capture",
+            "--session",
+            "88",
+            "--exit-code",
+            "0",
+            "--cwd=/tmp/example",
+            "--",
+            "cd /tmp/example",
+        ],
+    ));
+    capture(home.path(), "99", "0", "OTHER_SESSION_SECRET");
+    let question = |text| {
+        let mut cmd = rook(home.path());
+        success(
+            cmd.env("ROOK_SESSION", "88")
+                .env("ROOK_CAPTURE_ACTIVE", "1")
+                .args(["query", text])
+                .output()
+                .unwrap(),
+        )
+    };
+
+    let recap = question("What did I just do?");
+    assert!(recap.contains("cd /tmp/example"));
+    assert!(recap.contains("Directory after: /tmp/example"));
+    assert!(recap.contains("legacy row"));
+    assert!(recap.contains("does not include command output"));
+    assert!(!recap.contains("OTHER_SESSION_SECRET"));
+    assert!(question("What was my last command?").contains("Last 1 captured"));
+    assert!(
+        success(output(home.path(), &["query", "What did I just do?"]))
+            .contains("No capture session")
+    );
+    assert!(success(output(home.path(), &["query", "/model"])).contains("gemma3:1b"));
+    assert!(
+        success(output(home.path(), &["query", "/linux service logs"]))
+            .contains("journalctl -u SERVICE")
+    );
+}
+
+#[test]
+fn offline_recap_does_not_leak_into_later_model_chat() {
+    let home = TempDir::new().unwrap();
+    let (url, server) = mock(vec![(200, answer("generic advice"))]);
+    config(home.path(), &url, false);
+    capture(home.path(), "42", "1", "SENSITIVE_CAPTURE_TEXT");
+    let mut child = rook(home.path())
+        .env("ROOK_SESSION", "42")
+        .arg("chat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"What did I just do?\nCompare service status and service logs\n")
+        .unwrap();
+    assert!(success(child.wait_with_output().unwrap()).contains("SENSITIVE_CAPTURE_TEXT"));
+    let requests = server.join().unwrap();
+    let wire = requests[0].1.to_string();
+    assert!(!wire.contains("SENSITIVE_CAPTURE_TEXT"));
+    assert!(wire.contains("journalctl -u SERVICE"));
+    assert!(wire.contains("systemctl status SERVICE"));
+    assert!(wire.contains("not observed system facts"));
+}
+
+#[test]
+fn triage_is_local_and_distinguishes_likely_causes_from_facts() {
+    let home = TempDir::new().unwrap();
+    config(home.path(), "http://127.0.0.1:1", false);
+    capture(home.path(), "51", "127", "example_command");
+    let mut cmd = rook(home.path());
+    let answer = success(
+        cmd.env("ROOK_SESSION", "51")
+            .args(["query", "/triage"])
+            .output()
+            .unwrap(),
+    );
+    assert!(answer.contains("example_command | exit 127"));
+    assert!(answer.contains("commonly use 127"));
+    assert!(answer.contains("cause is unconfirmed"));
+}
+
+#[test]
+fn all_bundled_recipe_topics_answer_offline() {
+    let home = TempDir::new().unwrap();
+    config(home.path(), "http://127.0.0.1:1", false);
+    let catalog = success(output(home.path(), &["query", "/linux"]));
+    let topics = catalog
+        .trim()
+        .strip_prefix("Offline Linux recipes: ")
+        .unwrap()
+        .strip_suffix(". Use /linux <topic>.")
+        .unwrap();
+    assert_eq!(topics.split(", ").count(), 21);
+    for topic in topics.split(", ") {
+        let recipe = success(output(home.path(), &["query", &format!("/linux {topic}")]));
+        assert!(recipe.starts_with(&format!("Linux reference: {topic}")));
+        assert!(recipe.contains("<cmd>") && recipe.contains("</cmd>"));
+        assert!(recipe.contains("No command was run"));
+    }
+}

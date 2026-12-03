@@ -17,22 +17,27 @@ source "$HOME/.rook/rook.sh"
 rook status
 echo not-captured-before-on
 rook on
+cd /tmp
 false
 printf '%s\n' 'quoted | command'
 rook history
+rook query "What did I just do?"
 rook off
 echo not-captured-after-off
 rook status
 exit
 INPUT
     grep -Eq 'Capture +on|Rook capture is on' "$log"
-    grep -Eq 'exit +1 +false$' "$log"
-    grep -Eq 'exit +0 +printf .*quoted \| command' "$log"
-    if grep -Eq 'exit +0 +echo not-captured' "$log"; then
+    grep -Eq 'exit 1 [|] false$' "$log"
+    grep -Eq 'exit 0 [|] printf .*quoted [|] command' "$log"
+    if grep -Eq 'exit 0 [|] echo not-captured' "$log"; then
         printf '%s\n' "$shell captured commands while disabled" >&2
         exit 1
     fi
     grep -Eq 'Capture +off' "$log"
+    grep -Fq "Directory after: /tmp" "$log"
+    grep -Fq "exit 0 | cd /tmp" "$log"
+    grep -Fq "does not include command output" "$log"
     echo "$shell shell smoke test passed"
 }
 

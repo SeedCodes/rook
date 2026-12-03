@@ -66,7 +66,7 @@ Profiles save only the name of the key's environment variable, not the key. Groq
 | `rook status` / `rook doctor` | Check local settings and capture state / check provider connectivity and model availability. |
 | `rook config` | Opens the configuration file in `VISUAL` or `EDITOR` (an executable name). |
 
-Capture is off in every new shell. When enabled, it stores command text and exit status under `~/.rook/sessions/`, with a bounded file per shell. **Commands can contain secrets. Turn capture off before typing them.** Bash capture follows Bash history: commands omitted by shell history settings are not recorded. Stop capture in other terminals before clearing if you don't want new data recreated. Rook does not record terminal output, read dotfiles, or collect environment values.
+Capture is off in every new shell. When enabled, it stores command text, exit status and resulting directories under `~/.rook/sessions/`, with a bounded file per shell. **Commands can contain secrets. Turn capture off before typing them.** Bash capture follows Bash history: commands omitted by shell history settings are not recorded. Stop capture in other terminals before clearing if you don't want new data recreated. Rook does not record terminal output, read dotfiles, or collect environment values.
 
 The default Ollama endpoint is `http://localhost:11434`. Remote endpoints require HTTPS. If you customize the built-in Ollama profile to use a remote server, also set `"allow_remote": true` in `config.json`. Creating a named provider profile is its own explicit opt-in. A remote server receives your prompt and whatever context you explicitly include. Rook does not follow HTTP redirects or use proxy environment settings.
 
@@ -94,3 +94,15 @@ bash tests/install-smoke.sh
 The tests use a temporary home and a mock Ollama server. They never need a model download. The shell smoke test covers Bash and Zsh when installed.
 
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+
+## Grounded answers and offline help
+
+From the shell where you ran `rook on`, ask **“What did I just do?”** or type **`/activity`** in Workbench or chat. Rook answers locally from that shell's captured records. It reports command text, exit status, and the directory after the command; it does not record stdout or stderr and cannot prove what a command changed. Bash capture still follows Bash history settings. Old records lack directory fields, and a shell with no capture can't be reconstructed. `rook history` shows a longer local recap.
+
+- `/model` reports the configured model and provider without asking the model to identify itself.
+- `/cwd` reads Rook's current directory.
+- `/triage` previews the last captured failure, gives the usual shell meaning of its exit code when applicable, and points out missing evidence. It does not run anything or call a model.
+- `/linux` lists built-in Linux recipes. Try `/linux service logs` or `/linux package info` even with no provider connected.
+- Broader questions can get up to three matching Linux reference excerpts in their model requests. The bundled references describe commands, never your machine's state.
+
+Local activity answers are not added to the conversation sent to a provider. To share one failed command and its exit code, use the dedicated **Last failure** preview or `rook explain`. Commands remain suggestions. Coverage of the bundled recipes is tested, but this isn't a claim that a small model matches a larger model on arbitrary Linux tasks.
