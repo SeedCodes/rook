@@ -1,0 +1,377 @@
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::{Command, Output, Stdio},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+fn rook(home: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rook"));
+    cmd.env("ROOK_HOME", home)
+        .env_remove("ROOK_SESSION")
+        .env_remove("ROOK_CAPTURE_ACTIVE");
+    cmd
+}
+
+fn output(home: &Path, args: &[&str]) -> Output {
+    rook(home).args(args).output().unwrap()
+}
+
+fn success(result: Output) -> String {
+    assert!(result.status.success(), "{:?}", result);
+    String::from_utf8(result.stdout).unwrap()
+}
+
+fn error(result: Output) -> String {
+    assert!(!result.status.success(), "{:?}", result);
+    String::from_utf8(result.stderr).unwrap()
+}
+
+fn request(socket: &TcpStream) -> (String, Value) {
+    let mut reader = BufReader::new(socket);
+    let mut first = String::new();
+    reader.read_line(&mut first).unwrap();
+    let mut size = 0;
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line.trim().is_empty() {
+            break;
+        }
+        if let Some(length) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            size = length.trim().parse().unwrap();
+        }
+    }
+    let mut body = vec![0; size];
+    reader.read_exact(&mut body).unwrap();
+    (first, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+type Request = (String, Value);
+type Mock = (String, JoinHandle<Vec<Request>>);
+
+fn mock(responses: Vec<(u16, Value)>) -> Mock {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let handle = thread::spawn(move || {
+        let mut requests = Vec::new();
+        for (status, reply) in responses {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "expected a request to Ollama");
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(err) => panic!("{err}"),
+                }
+            };
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            requests.push(request(&socket));
+            let body = reply.to_string();
+            write!(socket, "HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+        requests
+    });
+    (format!("http://{addr}"), handle)
+}
+
+fn config(home: &Path, url: &str, allow_remote: bool) {
+    fs::write(
+        home.join("config.json"),
+        json!({"ollama_url":url,"allow_remote":allow_remote,"timeout_secs":3}).to_string(),
+    )
+    .unwrap();
+}
+
+fn answer(text: &str) -> Value {
+    json!({"choices":[{"message":{"content":text}}]})
+}
+
+fn capture(home: &Path, session: &str, code: &str, command: &str) {
+    success(output(
+        home,
+        &[
+            "capture",
+            "--session",
+            session,
+            "--exit-code",
+            code,
+            "--",
+            command,
+        ],
+    ));
+}
+
+#[test]
+fn help_and_status_work_without_ollama_or_creating_data() {
+    let parent = TempDir::new().unwrap();
+    let home = parent.path().join("new");
+    let help = success(output(&home, &["--help"]));
+    assert!(help.contains("doctor"));
+    assert!(!help.contains("capture  "));
+    assert!(success(output(&home, &["status"])).contains("Capture  off"));
+    assert!(!home.exists());
+}
+
+#[test]
+fn query_does_not_include_context_unless_requested() {
+    let home = TempDir::new().unwrap();
+    let (url, server) = mock(vec![(200, answer("first")), (200, answer("second"))]);
+    config(home.path(), &url, false);
+    success(output(home.path(), &["scan"]));
+    let snapshot_path = home.path().join("system.json");
+    assert_eq!(
+        fs::metadata(&snapshot_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let snapshot: Value =
+        serde_json::from_str(&success(output(home.path(), &["context"]))).unwrap();
+    assert_eq!(snapshot.as_object().unwrap().len(), 5);
+    assert_eq!(
+        success(output(home.path(), &["query", "what shell?"])).trim(),
+        "first"
+    );
+    assert_eq!(
+        success(output(home.path(), &["query", "--context", "what shell?"])).trim(),
+        "second"
+    );
+    let requests = server.join().unwrap();
+    assert!(requests[0].0.starts_with("POST /v1/chat/completions "));
+    assert_eq!(requests[0].1["messages"].as_array().unwrap().len(), 2);
+    assert!(requests[1].1["messages"][1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("memory_mib"));
+}
+
+#[test]
+fn diagnose_sends_only_latest_failure_and_does_not_mix_shells() {
+    let home = TempDir::new().unwrap();
+    let (url, server) = mock(vec![(200, answer("diagnosis"))]);
+    config(home.path(), &url, false);
+    capture(home.path(), "1-23", "1", "older case");
+    capture(home.path(), "1-23", "2", "printf 'hello | world'");
+    capture(home.path(), "1-23", "0", "successful");
+    capture(home.path(), "1-23", "130", "interrupted");
+    capture(home.path(), "2-23", "1", "another shell failure");
+    let mut cmd = rook(home.path());
+    assert_eq!(
+        success(
+            cmd.env("ROOK_SESSION", "1-23")
+                .arg("explain")
+                .output()
+                .unwrap()
+        )
+        .trim(),
+        "diagnosis"
+    );
+    let requests = server.join().unwrap();
+    let context = requests[0].1["messages"][1]["content"].as_str().unwrap();
+    assert!(context.contains("hello | world"));
+    assert!(!context.contains("older case"));
+    assert!(!context.contains("successful"));
+    assert!(!context.contains("another shell"));
+    assert_eq!(
+        fs::metadata(home.path().join("sessions/1-23.jsonl"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn chat_resets_context_at_eof_and_never_executes_model_text() {
+    let home = TempDir::new().unwrap();
+    let marker = home.path().join("must-not-exist");
+    let suggested = format!("<cmd>touch '{}'</cmd>\x1b[0m", marker.display());
+    let (url, server) = mock(vec![
+        (200, answer(&suggested)),
+        (200, answer("second")),
+        (200, answer("third")),
+    ]);
+    config(home.path(), &url, false);
+    let mut child = rook(home.path())
+        .arg("chat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"one\ntwo\n/reset\nthree\n")
+        .unwrap();
+    let stdout = success(child.wait_with_output().unwrap());
+    assert!(stdout.contains("touch"));
+    assert!(!stdout.contains('\x1b'));
+    assert!(!marker.exists());
+    let requests = server.join().unwrap();
+    assert_eq!(requests[1].1["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(requests[2].1["messages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn doctor_identifies_missing_and_installed_models() {
+    let home = TempDir::new().unwrap();
+    let (url, server) = mock(vec![
+        (200, json!({"models":[]})),
+        (200, json!({"models":[{"name":"gemma3:1b"}]})),
+    ]);
+    config(home.path(), &url, false);
+    assert!(error(output(home.path(), &["doctor"])).contains("ollama pull gemma3:1b"));
+    assert!(success(output(home.path(), &["doctor"])).contains("Ready"));
+    assert!(server
+        .join()
+        .unwrap()
+        .iter()
+        .all(|request| request.0.starts_with("GET /api/tags ")));
+    fs::write(home.path().join("config.json"), "{oops").unwrap();
+    assert!(error(output(home.path(), &["doctor"])).contains("invalid"));
+}
+
+#[test]
+fn remote_endpoints_require_explicit_opt_in_and_https() {
+    let home = TempDir::new().unwrap();
+    config(home.path(), "https://example.invalid/ollama", false);
+    assert!(
+        error(output(home.path(), &["query", "test"])).contains("remote Ollama endpoint blocked")
+    );
+    config(home.path(), "http://example.invalid", true);
+    assert!(error(output(home.path(), &["doctor"])).contains("require HTTPS"));
+    config(home.path(), "https://example.invalid/ollama", true);
+    assert!(success(output(home.path(), &["status"])).contains("https://example.invalid/ollama"));
+}
+
+#[test]
+fn clear_requires_confirmation_and_preserves_config_and_unrelated_files() {
+    let home = TempDir::new().unwrap();
+    config(home.path(), "http://localhost:11434", false);
+    capture(home.path(), "3", "1", "false");
+    success(output(home.path(), &["scan"]));
+    fs::write(home.path().join("recording.log"), "legacy").unwrap();
+    fs::write(home.path().join("sessions/keep.txt"), "keep").unwrap();
+    assert!(error(output(home.path(), &["clear"])).contains("--yes"));
+    assert!(home.path().join("recording.log").exists());
+    success(output(home.path(), &["clear", "--yes"]));
+    assert!(!home.path().join("system.json").exists());
+    assert!(!home.path().join("recording.log").exists());
+    assert!(!home.path().join("sessions/3.jsonl").exists());
+    assert!(home.path().join("sessions/keep.txt").exists());
+    assert!(home.path().join("config.json").exists());
+}
+
+#[test]
+fn server_errors_fail_with_a_useful_exit_code() {
+    let home = TempDir::new().unwrap();
+    let (url, server) = mock(vec![(404, json!({})), (200, json!({})), (302, json!({}))]);
+    config(home.path(), &url, false);
+    assert!(error(output(home.path(), &["query", "a"])).contains("rook doctor"));
+    assert!(error(output(home.path(), &["query", "b"])).contains("no answer"));
+    assert!(error(output(home.path(), &["query", "c"])).contains("HTTP 302"));
+    server.join().unwrap();
+}
+
+#[test]
+fn compatible_profile_uses_its_api_prefix_and_lists_models() {
+    let home = TempDir::new().unwrap();
+    let (url, server) = mock(vec![
+        (200, json!({"data":[{"id":"demo/model"}]})),
+        (200, answer("custom provider reply")),
+    ]);
+    let url = format!("{url}/custom/v1/");
+    success(output(
+        home.path(),
+        &[
+            "providers",
+            "add",
+            "demo",
+            "compatible",
+            "--model",
+            "demo/model",
+            "--url",
+            &url,
+        ],
+    ));
+    assert!(success(output(home.path(), &["providers", "list"])).contains("Active profile: ollama"));
+    success(output(home.path(), &["providers", "use", "demo"]));
+    assert_eq!(
+        success(output(home.path(), &["providers", "models"])).trim(),
+        "demo/model"
+    );
+    assert_eq!(
+        success(output(home.path(), &["query", "hello"])).trim(),
+        "custom provider reply"
+    );
+    let requests = server.join().unwrap();
+    assert!(requests[0].0.starts_with("GET /custom/v1/models "));
+    assert!(requests[1]
+        .0
+        .starts_with("POST /custom/v1/chat/completions "));
+    assert_eq!(requests[1].1["model"], "demo/model");
+    assert!(error(output(home.path(), &["providers", "remove", "demo"])).contains("switch"));
+    success(output(home.path(), &["providers", "use", "ollama"]));
+    success(output(home.path(), &["providers", "remove", "demo"]));
+}
+
+#[test]
+fn groq_profile_requires_key_and_explicit_remote_failure_confirmation() {
+    let home = TempDir::new().unwrap();
+    success(output(
+        home.path(),
+        &[
+            "providers",
+            "add",
+            "fast",
+            "groq",
+            "--model",
+            "example/model",
+        ],
+    ));
+    success(output(home.path(), &["providers", "use", "fast"]));
+    assert!(success(output(home.path(), &["status"])).contains("https://api.groq.com/openai/v1/"));
+    let failed = rook(home.path())
+        .env_remove("GROQ_API_KEY")
+        .args(["query", "hello"])
+        .output()
+        .unwrap();
+    assert!(error(failed).contains("set GROQ_API_KEY"));
+    capture(home.path(), "8", "1", "false");
+    let mut cmd = rook(home.path());
+    let failed = cmd
+        .env("ROOK_SESSION", "8")
+        .arg("explain")
+        .output()
+        .unwrap();
+    assert!(error(failed).contains("--send"));
+    assert!(error(output(
+        home.path(),
+        &[
+            "providers",
+            "add",
+            "bad",
+            "groq",
+            "--model",
+            "foo",
+            "--key-env",
+            "gsk_not_an_environment_name"
+        ]
+    ))
+    .contains("environment variable"));
+    assert!(!fs::read_to_string(home.path().join("providers.json"))
+        .unwrap()
+        .contains("gsk_"));
+}
