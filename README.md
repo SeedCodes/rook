@@ -97,12 +97,23 @@ The tests use a temporary home and a mock Ollama server. They never need a model
 
 ## Grounded answers and offline help
 
-From the shell where you ran `rook on`, ask **“What did I just do?”** or type **`/activity`** in Workbench or chat. Rook answers locally from that shell's captured records. It reports command text, exit status, and the directory after the command; it does not record stdout or stderr and cannot prove what a command changed. Bash capture still follows Bash history settings. Old records lack directory fields, and a shell with no capture can't be reconstructed. `rook history` shows a longer local recap.
+From the shell where you ran `rook on`, ask **“What did I just do?”** or use **F2** in Workbench or **`/activity`** in chat. For natural-language requests, the configured model identifies the intent and Rook builds the answer locally from the shell record. F2 and explicit slash commands work without a model or network. It reports command text, exit status, and the directory after the command; it does not record stdout or stderr and cannot prove what a command changed. Bash capture still follows Bash history settings. Old records lack directory fields, and a shell with no capture can't be reconstructed. `rook history` shows a longer local recap.
 
+- `/clear` (also `cls` in chat) resets the conversation without deleting captured activity.
+- `/identity` explains what Rook is; `/output` explains why uncaptured terminal output is unavailable.
 - `/model` reports the configured model and provider without asking the model to identify itself.
 - `/cwd` reads Rook's current directory.
 - `/triage` previews the last captured failure, gives the usual shell meaning of its exit code when applicable, and points out missing evidence. It does not run anything or call a model.
 - `/linux` lists built-in Linux recipes. Try `/linux service logs` or `/linux package info` even with no provider connected.
 - Broader questions can get up to three matching Linux reference excerpts in their model requests. The bundled references describe commands, never your machine's state.
 
-Local activity answers are not added to the conversation sent to a provider. To share one failed command and its exit code, use the dedicated **Last failure** preview or `rook explain`. Commands remain suggestions. Coverage of the bundled recipes is tested, but this isn't a claim that a small model matches a larger model on arbitrary Linux tasks.
+Natural-language chat and query expect a structured reply from the configured model. The model receives the question, not the shell log, and can only select a predefined local read for shell facts. Rook asks for clarification if the model selects an uncertain route or sends malformed JSON. Model advice is not verified shell evidence. Local activity answers are not added to the conversation sent to a provider. To share one failed command and its exit code, use the dedicated **Last failure** preview or `rook explain`. Commands remain suggestions. Coverage of the bundled recipes is tested, but this isn't a claim that a small model matches a larger model on arbitrary Linux tasks.
+
+
+Optional real-model routing check (uses synthetic shell activity in a temporary home):
+
+```sh
+python3 tests/semantic-eval.py target/debug/rook --model gemma3:1b
+```
+
+Use `--compatible --url http://127.0.0.1:PORT/v1 --model MODEL` for a local OpenAI-compatible test server.

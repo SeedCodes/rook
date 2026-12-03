@@ -21,7 +21,7 @@ cd /tmp
 false
 printf '%s\n' 'quoted | command'
 rook history
-rook query "What did I just do?"
+rook query /activity
 rook off
 echo not-captured-after-off
 rook status

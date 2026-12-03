@@ -3,6 +3,7 @@ use crate::{
     backend::{self, Backend, Message, Result},
     harness,
     providers::{Kind, Profile, Profiles},
+    semantic,
     state::{self, Event, Snapshot},
 };
 use crossterm::{
@@ -64,6 +65,7 @@ const FIELDS: [&str; 4] = [
 ];
 
 enum Reply {
+    Local(String),
     Answer(String),
     Check(String),
     Models(String, Vec<String>),
@@ -163,8 +165,20 @@ impl<'a> App<'a> {
         })
     }
 
+    fn reset_chat(&mut self) {
+        self.turns.clear();
+        self.local_answer = None;
+        self.input.clear();
+        self.scroll = 0;
+        self.notice = "Conversation cleared. Captured shell history was kept.".into();
+    }
+
     fn send(&mut self, failure: bool) -> Result<()> {
         if !failure {
+            if harness::reset_requested(&self.input) {
+                self.reset_chat();
+                return Ok(());
+            }
             if let Some(answer) = harness::answer(self.dir, &self.input, self.backend.as_ref()) {
                 // Keep captured command text out of the conversation sent to the provider.
                 self.local_answer = Some(answer);
@@ -178,10 +192,12 @@ impl<'a> App<'a> {
             .backend
             .clone()
             .ok_or("choose a usable profile in Setup first")?;
-        let mut messages = backend::messages(
-            self.snapshot.as_ref().filter(|_| self.include && !failure),
-            self.failure.as_ref().filter(|_| failure),
-        )?;
+        let snapshot = self.snapshot.as_ref().filter(|_| self.include && !failure);
+        let mut messages = if failure {
+            backend::messages(snapshot, self.failure.as_ref())?
+        } else {
+            semantic::messages(snapshot)?
+        };
         if failure {
             if self.failure.is_none() {
                 return Err("no failed command captured in this shell".into());
@@ -193,12 +209,22 @@ impl<'a> App<'a> {
             }
             for (question, answer) in &self.turns {
                 messages.push(Message::new("user", question.clone()));
-                messages.push(Message::new("assistant", answer.clone()));
+                messages.push(semantic::prior_reply(answer));
             }
             messages.push(Message::new("user", harness::augment(self.input.trim())));
         }
+        let dir = self.dir.to_path_buf();
         self.start(
-            move || backend.ask(&messages).map(Reply::Answer),
+            move || {
+                if failure {
+                    backend.ask(&messages).map(Reply::Answer)
+                } else {
+                    semantic::ask(&dir, &backend, &messages).map(|answer| match answer {
+                        semantic::Reply::Local(answer) => Reply::Local(answer),
+                        semantic::Reply::General(answer) => Reply::Answer(answer),
+                    })
+                }
+            },
             if failure {
                 "Diagnosing…"
             } else {
@@ -228,6 +254,12 @@ impl<'a> App<'a> {
         };
         self.pending = None;
         match reply {
+            Ok(Reply::Local(answer)) => {
+                self.local_answer = Some(answer);
+                self.input.clear();
+                self.notice =
+                    "Answer rendered locally. Shell capture stayed on this machine.".into();
+            }
             Ok(Reply::Answer(answer)) if self.tab == 1 => {
                 self.diagnosis = Some(answer);
                 self.notice = "Diagnosis ready.".into();
@@ -314,13 +346,25 @@ impl<'a> App<'a> {
         }
         match code {
             KeyCode::Esc => return Ok(false),
+            KeyCode::F(2) => {
+                self.tab = 0;
+                self.local_answer = Some(harness::activity(self.dir, 8));
+                self.notice = "Captured activity · scroll with PageUp / PageDown".into();
+                self.scroll = 0;
+            }
             KeyCode::Tab | KeyCode::BackTab => {
                 self.tab = (self.tab + if code == KeyCode::Tab { 1 } else { 3 }) % TABS.len();
                 self.scroll = 0;
                 self.clear_armed = false;
             }
-            KeyCode::PageUp => self.scroll = self.scroll.saturating_add(8).min(2000),
-            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(8),
+            KeyCode::PageUp if self.tab == 0 && self.local_answer.is_none() => {
+                self.scroll = self.scroll.saturating_add(8).min(2000);
+            }
+            KeyCode::PageDown if self.tab == 0 && self.local_answer.is_none() => {
+                self.scroll = self.scroll.saturating_sub(8);
+            }
+            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(8),
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_add(8).min(2000),
             _ => match self.tab {
                 0 => match code {
                     KeyCode::Enter => self.send(false)?,
@@ -331,9 +375,7 @@ impl<'a> App<'a> {
                         self.input.pop();
                     }
                     KeyCode::Char('l') if keys.contains(KeyModifiers::CONTROL) => {
-                        self.turns.clear();
-                        self.local_answer = None;
-                        self.notice = "Chat history cleared.".into();
+                        self.reset_chat();
                     }
                     KeyCode::Char(ch)
                         if !ch.is_control()
@@ -588,13 +630,18 @@ impl<'a> App<'a> {
                     if self.turns.is_empty() && self.local_answer.is_none() {
                         body.push((DIM, "Ask about Linux, recap this shell with /activity, or look up offline recipes with /linux.".into()));
                     }
-                    for (question, answer) in &self.turns {
-                        body.push((MINT, format!("You   {question}")));
-                        body.push((Color::Reset, format!("Rook  {}", display_answer(answer))));
-                        body.push((DIM, String::new()));
+                    if self.local_answer.is_none() {
+                        for (question, answer) in &self.turns {
+                            body.push((MINT, format!("You   {question}")));
+                            body.push((
+                                Color::Reset,
+                                format!("Model advice  {}", display_answer(answer)),
+                            ));
+                            body.push((DIM, String::new()));
+                        }
                     }
                     if let Some(answer) = &self.local_answer {
-                        body.push((MINT, "LOCAL ANSWER · NO MODEL REQUEST".into()));
+                        body.push((MINT, "LOCAL ANSWER · NO GENERATED SHELL FACTS".into()));
                         body.push((
                             Color::Reset,
                             if answer.starts_with("Linux reference: ") {
@@ -604,7 +651,7 @@ impl<'a> App<'a> {
                             },
                         ));
                     }
-                    footer = "Enter send · /activity · /linux · /model · Tab view";
+                    footer = "Enter send · F2 activity · /linux · /model · Tab view";
                 }
                 1 => {
                     if let Some(failure) = &self.failure {
@@ -695,7 +742,7 @@ impl<'a> App<'a> {
             }
         }
         let available = usize::from(height.saturating_sub(9));
-        let tail = if self.tab == 0 {
+        let tail = if self.tab == 0 && self.local_answer.is_none() {
             lines.len().saturating_sub(available + self.scroll)
         } else {
             self.scroll.min(lines.len().saturating_sub(available))

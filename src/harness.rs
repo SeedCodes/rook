@@ -131,7 +131,7 @@ pub fn activity(dir: &Path, count: usize) -> String {
 }
 
 /// Triage a captured failure without inventing stderr or an exact diagnosis.
-fn triage(dir: &Path) -> String {
+pub fn triage(dir: &Path) -> String {
     let Ok(session) = active_session() else {
         return "I don't have a capture session. Run rook on and reproduce the failure in this shell first.".into();
     };
@@ -152,97 +152,54 @@ fn triage(dir: &Path) -> String {
     )
 }
 
-fn activity_question(text: &str) -> bool {
-    [
-        "what did i just",
-        "what happened just now",
-        "what have i been doing",
-        "what ive been doing",
-        "what ive been running",
-        "summarize my shell",
-        "recap my shell",
-        "what i just did",
-        "what have i done",
-        "what have i run",
-        "what did i run",
-        "what did i do",
-        "what commands did i",
-        "what just happened",
-        "what happened in my terminal",
-        "what happened in this terminal",
-        "what was my last command",
-        "what was the last command",
-        "my recent commands",
-        "my terminal history",
-        "show my history",
-        "show my terminal history",
-        "recap my terminal",
-        "what ive done",
-        "what i did in",
-    ]
-    .iter()
-    .any(|phrase| has(text, phrase))
+pub fn reset_requested(question: &str) -> bool {
+    matches!(
+        question.trim().to_ascii_lowercase().as_str(),
+        "/reset" | "/clear" | "cls" | "clear"
+    )
 }
 
+pub const NO_OUTPUT: &str = "I don't capture stdout or stderr, so I can't tell you what the command printed. Paste the relevant output if you'd like help interpreting it.";
+pub const IDENTITY: &str = "I'm Rook, your Linux terminal companion. I can recap captured activity from this shell or consult a model for general help. Use /model to see the configured model.";
+
+pub fn directory() -> String {
+    env::current_dir().map_or_else(
+        |_| "I couldn't read Rook's current directory.".into(),
+        |path| {
+            format!(
+                "Rook's current directory: {}",
+                state::printable(&path.to_string_lossy(), 1024)
+            )
+        },
+    )
+}
+
+pub fn model(backend: Option<&Backend>) -> String {
+    backend.map_or_else(
+        || "There is no usable active provider profile. Open Setup to review it.".into(),
+        |backend| {
+            format!(
+                "Configured model: {} · {} ({})",
+                backend.model,
+                backend.label(),
+                if backend.local { "local" } else { "remote" }
+            )
+        },
+    )
+}
+
+/// Explicit offline commands and self-contained reference help. Natural requests go to semantic routing.
 pub fn answer(dir: &Path, question: &str, backend: Option<&Backend>) -> Option<String> {
     let trimmed = question.trim();
     let text = normalize(trimmed);
-    if trimmed == "/triage"
-        || [
-            "why did my last command fail",
-            "why did that command fail",
-            "what was my last error",
-            "what command just failed",
-        ]
-        .contains(&text.as_str())
-    {
-        return Some(triage(dir));
-    }
-    if trimmed == "/activity" || activity_question(&text) {
-        let single = text.contains("last command") || text.contains("what did i just run");
-        return Some(activity(dir, if single { 1 } else { 8 }));
-    }
-    if trimmed == "/cwd"
-        || [
-            "where am i",
-            "where am i now",
-            "what is my current directory",
-            "whats my current directory",
-        ]
-        .contains(&text.as_str())
-    {
-        return Some(env::current_dir().map_or_else(
-            |_| "I couldn't read Rook's current directory.".into(),
-            |path| {
-                format!(
-                    "Rook's current directory: {}",
-                    state::printable(&path.to_string_lossy(), 1024)
-                )
-            },
-        ));
-    }
-    if trimmed == "/model"
-        || [
-            "which model are you using",
-            "what model are you using",
-            "which model do you use",
-            "what model do you use",
-            "what model is running",
-            "what model are you",
-        ]
-        .contains(&text.as_str())
-    {
-        return Some(backend.map_or_else(
-            || "There is no usable active provider profile. Open Setup to review it.".into(),
-            |backend| {
-                format!(
-                    "Configured model: {} · {} ({})",
-                    backend.model,
-                    backend.label(),
-                    if backend.local { "local" } else { "remote" }
-                )
-            },
-        ));
+    match trimmed {
+        "/triage" => return Some(triage(dir)),
+        "/activity" => return Some(activity(dir, 8)),
+        "/cwd" => return Some(directory()),
+        "/model" => return Some(model(backend)),
+        "/output" => return Some(NO_OUTPUT.into()),
+        "/identity" => return Some(IDENTITY.into()),
+        _ => {}
     }
     if let Some(topic) = trimmed.strip_prefix("/linux ") {
         return Some(exact(&normalize(topic)).map_or_else(
@@ -282,15 +239,5 @@ mod tests {
             .contains("journalctl -u SERVICE"));
         assert!(augment("how do I inspect disk space and service logs?").contains("df -h"));
         assert_eq!(augment("unrelated question"), "unrelated question");
-    }
-
-    #[test]
-    fn matches_observation_requests_without_catching_linux_how_to() {
-        assert!(activity_question(&normalize(
-            "Can you tell me what I just did?"
-        )));
-        assert!(!activity_question(&normalize(
-            "How do I view history on Ubuntu?"
-        )));
     }
 }

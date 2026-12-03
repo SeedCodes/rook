@@ -1,6 +1,10 @@
 # Changelog
 ## Unreleased
 
+- Route natural-language intents through a validated model response instead of matching recap phrases. Render actual shell facts in Rust and keep the captured log out of the model request.
+
+- Route more natural terminal recap phrases to local evidence. Add F2 Activity, and handle identity and chat clearing without asking the model.
+
 - Ground recent shell activity, model identity and Linux recipes in local data instead of generated guesses.
 - Capture the directory after commands and test that recaps stay private when conversation continues with a model.
 

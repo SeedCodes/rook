@@ -94,8 +94,16 @@ fn config(home: &Path, url: &str, allow_remote: bool) {
     .unwrap();
 }
 
-fn answer(text: &str) -> Value {
+fn raw_answer(text: &str) -> Value {
     json!({"choices":[{"message":{"content":text}}]})
+}
+
+fn route(kind: &str) -> Value {
+    raw_answer(&json!({"kind":kind}).to_string())
+}
+
+fn answer(text: &str) -> Value {
+    raw_answer(&json!({"kind":"answer","text":text}).to_string())
 }
 
 fn capture(home: &Path, session: &str, code: &str, command: &str) {
@@ -158,7 +166,7 @@ fn query_does_not_include_context_unless_requested() {
 #[test]
 fn diagnose_sends_only_latest_failure_and_does_not_mix_shells() {
     let home = TempDir::new().unwrap();
-    let (url, server) = mock(vec![(200, answer("diagnosis"))]);
+    let (url, server) = mock(vec![(200, raw_answer("diagnosis"))]);
     config(home.path(), &url, false);
     capture(home.path(), "1-23", "1", "older case");
     capture(home.path(), "1-23", "2", "printf 'hello | world'");
@@ -313,7 +321,7 @@ fn compatible_profile_uses_its_api_prefix_and_lists_models() {
         "demo/model"
     );
     assert_eq!(
-        success(output(home.path(), &["query", "hello"])).trim(),
+        success(output(home.path(), &["query", "Explain something"])).trim(),
         "custom provider reply"
     );
     let requests = server.join().unwrap();
@@ -345,7 +353,7 @@ fn groq_profile_requires_key_and_explicit_remote_failure_confirmation() {
     assert!(success(output(home.path(), &["status"])).contains("https://api.groq.com/openai/v1/"));
     let failed = rook(home.path())
         .env_remove("GROQ_API_KEY")
-        .args(["query", "hello"])
+        .args(["query", "Explain something"])
         .output()
         .unwrap();
     assert!(error(failed).contains("set GROQ_API_KEY"));
@@ -406,17 +414,13 @@ fn observed_activity_is_grounded_and_does_not_require_a_provider() {
         )
     };
 
-    let recap = question("What did I just do?");
+    let recap = question("/activity");
     assert!(recap.contains("cd /tmp/example"));
     assert!(recap.contains("Directory after: /tmp/example"));
     assert!(recap.contains("legacy row"));
     assert!(recap.contains("does not include command output"));
     assert!(!recap.contains("OTHER_SESSION_SECRET"));
-    assert!(question("What was my last command?").contains("Last 1 captured"));
-    assert!(
-        success(output(home.path(), &["query", "What did I just do?"]))
-            .contains("No capture session")
-    );
+    assert!(success(output(home.path(), &["query", "/activity"])).contains("No capture session"));
     assert!(success(output(home.path(), &["query", "/model"])).contains("gemma3:1b"));
     assert!(
         success(output(home.path(), &["query", "/linux service logs"]))
@@ -427,7 +431,10 @@ fn observed_activity_is_grounded_and_does_not_require_a_provider() {
 #[test]
 fn offline_recap_does_not_leak_into_later_model_chat() {
     let home = TempDir::new().unwrap();
-    let (url, server) = mock(vec![(200, answer("generic advice"))]);
+    let (url, server) = mock(vec![
+        (200, route("activity")),
+        (200, answer("generic advice")),
+    ]);
     config(home.path(), &url, false);
     capture(home.path(), "42", "1", "SENSITIVE_CAPTURE_TEXT");
     let mut child = rook(home.path())
@@ -445,7 +452,8 @@ fn offline_recap_does_not_leak_into_later_model_chat() {
         .unwrap();
     assert!(success(child.wait_with_output().unwrap()).contains("SENSITIVE_CAPTURE_TEXT"));
     let requests = server.join().unwrap();
-    let wire = requests[0].1.to_string();
+    assert!(!requests[0].1.to_string().contains("SENSITIVE_CAPTURE_TEXT"));
+    let wire = requests[1].1.to_string();
     assert!(!wire.contains("SENSITIVE_CAPTURE_TEXT"));
     assert!(wire.contains("journalctl -u SERVICE"));
     assert!(wire.contains("systemctl status SERVICE"));
@@ -487,4 +495,48 @@ fn all_bundled_recipe_topics_answer_offline() {
         assert!(recipe.contains("<cmd>") && recipe.contains("</cmd>"));
         assert!(recipe.contains("No command was run"));
     }
+}
+
+#[test]
+fn semantic_recap_uses_only_the_route_and_never_echoes_an_invalid_reply() {
+    let home = TempDir::new().unwrap();
+    let (url, server) = mock(vec![
+        (200, route("activity")),
+        (200, route("last")),
+        (200, route("output")),
+        (200, route("identity")),
+        (200, raw_answer("You ran fabricated-command")),
+        (
+            200,
+            raw_answer(r#"{"kind":"activity","text":"fabricated-command"}"#),
+        ),
+    ]);
+    config(home.path(), &url, false);
+    capture(home.path(), "77", "0", "cd /tmp");
+    capture(home.path(), "77", "0", "ls");
+    let ask = |question| {
+        let mut cmd = rook(home.path());
+        success(
+            cmd.env("ROOK_SESSION", "77")
+                .args(["query", question])
+                .output()
+                .unwrap(),
+        )
+    };
+    assert!(ask("Walk me back through how I got here").contains("cd /tmp"));
+    assert!(ask("Maine sabse aakhri baar kya chalaya tha?").contains("Last 1 captured"));
+    assert!(ask("Show what the listing printed").contains("don't capture stdout"));
+    assert!(ask("Hey, who exactly is talking?").contains("I'm Rook"));
+    let invalid = ask("Provide a recap of the previous steps");
+    assert!(invalid.contains("not sure"));
+    assert!(!invalid.contains("fabricated-command"));
+    let extra_text = ask("Summarize the last few steps");
+    assert!(extra_text.contains("cd /tmp"));
+    assert!(!extra_text.contains("fabricated-command"));
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 6);
+    assert!(requests
+        .iter()
+        .all(|request| !request.1.to_string().contains("cd /tmp")));
+    assert_eq!(requests[0].1["response_format"]["type"], "json_schema");
 }

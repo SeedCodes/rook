@@ -278,6 +278,14 @@ impl Backend {
     }
 
     pub fn ask(&self, messages: &[Message]) -> Result<String> {
+        self.complete(messages, false)
+    }
+
+    pub fn ask_json(&self, messages: &[Message]) -> Result<String> {
+        self.complete(messages, true)
+    }
+
+    fn complete(&self, messages: &[Message], structured: bool) -> Result<String> {
         if messages
             .iter()
             .map(|message| message.content.len())
@@ -293,9 +301,16 @@ impl Backend {
         } else {
             "chat/completions"
         };
+        let mut body = json!({"model": self.model, "messages": messages, "max_tokens": 700});
+        if structured {
+            body["temperature"] = json!(0);
+            if self.kind == Kind::Ollama {
+                body["response_format"] = crate::semantic::response_format();
+            }
+        }
         let response = self
             .authenticate(self.client()?.post(self.base.join(path)?))?
-            .json(&json!({"model": self.model, "messages": messages, "max_tokens": 700}))
+            .json(&body)
             .send()
             .map_err(|err| self.connection_error(&err))?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
