@@ -1,4 +1,8 @@
 # Changelog
+## Unreleased
+
+- Ground recent shell activity, model identity and Linux recipes in local data instead of generated guesses.
+- Capture the directory after commands and test that recaps stay private when conversation continues with a model.
 
 ## 0.2.0
 

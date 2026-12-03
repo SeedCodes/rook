@@ -1,6 +1,7 @@
 use crate::{
     active_session,
     backend::{self, Backend, Message, Result},
+    harness,
     providers::{Kind, Profile, Profiles},
     state::{self, Event, Snapshot},
 };
@@ -115,6 +116,7 @@ struct App<'a> {
     input: String,
     turns: Vec<(String, String)>,
     diagnosis: Option<String>,
+    local_answer: Option<String>,
     notice: String,
     pending: Option<Receiver<std::result::Result<Reply, String>>>,
     form: Option<Form>,
@@ -151,6 +153,7 @@ impl<'a> App<'a> {
             input: String::new(),
             turns: Vec::new(),
             diagnosis: None,
+            local_answer: None,
             notice,
             pending: None,
             form: None,
@@ -161,6 +164,16 @@ impl<'a> App<'a> {
     }
 
     fn send(&mut self, failure: bool) -> Result<()> {
+        if !failure {
+            if let Some(answer) = harness::answer(self.dir, &self.input, self.backend.as_ref()) {
+                // Keep captured command text out of the conversation sent to the provider.
+                self.local_answer = Some(answer);
+                self.input.clear();
+                self.scroll = 0;
+                self.notice = "Answered locally. Nothing sent to the model.".into();
+                return Ok(());
+            }
+        }
         let backend = self
             .backend
             .clone()
@@ -182,7 +195,7 @@ impl<'a> App<'a> {
                 messages.push(Message::new("user", question.clone()));
                 messages.push(Message::new("assistant", answer.clone()));
             }
-            messages.push(Message::new("user", self.input.trim().into()));
+            messages.push(Message::new("user", harness::augment(self.input.trim())));
         }
         self.start(
             move || backend.ask(&messages).map(Reply::Answer),
@@ -221,6 +234,7 @@ impl<'a> App<'a> {
             }
             Ok(Reply::Answer(answer)) => {
                 let question = std::mem::take(&mut self.input);
+                self.local_answer = None;
                 self.turns.push((question, answer));
                 if self.turns.len() > 8 {
                     self.turns.remove(0);
@@ -261,6 +275,7 @@ impl<'a> App<'a> {
                     if name == self.profiles.active_name() {
                         self.backend = Some(self.profiles.backend(self.dir, Some(name))?);
                         self.turns.clear();
+                        self.local_answer = None;
                         self.diagnosis = None;
                     }
                     self.notice = format!("Model saved: {}", models[*selected]);
@@ -317,6 +332,7 @@ impl<'a> App<'a> {
                     }
                     KeyCode::Char('l') if keys.contains(KeyModifiers::CONTROL) => {
                         self.turns.clear();
+                        self.local_answer = None;
                         self.notice = "Chat history cleared.".into();
                     }
                     KeyCode::Char(ch)
@@ -356,6 +372,7 @@ impl<'a> App<'a> {
                             self.include = !self.include;
                             // Old answers may have incorporated context. Do not silently carry them over.
                             self.turns.clear();
+                            self.local_answer = None;
                             self.notice =
                                 "Context preference changed. Chat history cleared.".into();
                         }
@@ -367,6 +384,7 @@ impl<'a> App<'a> {
                             self.include = false;
                             self.clear_armed = false;
                             self.turns.clear();
+                            self.local_answer = None;
                             self.notice = "Saved context and history cleared.".into();
                         }
                         KeyCode::Char('x') => {
@@ -390,6 +408,7 @@ impl<'a> App<'a> {
                         self.profiles.activate(self.dir, &name)?;
                         self.backend = Some(backend);
                         self.turns.clear();
+                        self.local_answer = None;
                         self.diagnosis = None;
                         self.include = false;
                         self.notice = format!("Switched to {name}. Chat cleared; context is off.");
@@ -441,7 +460,11 @@ impl<'a> App<'a> {
         let answer = if failure {
             self.diagnosis.as_deref()
         } else {
-            self.turns.last().map(|turn| turn.1.as_str())
+            match &self.local_answer {
+                Some(answer) if answer.starts_with("Linux reference: ") => Some(answer.as_str()),
+                Some(_) => None,
+                None => self.turns.last().map(|turn| turn.1.as_str()),
+            }
         };
         let command = answer
             .and_then(|value| value.split_once("<cmd>"))
@@ -497,8 +520,12 @@ impl<'a> App<'a> {
             width,
             DIM,
             &format!(
-                " Capture: {capture}   ·   Chat context: {}",
-                if self.include { "on" } else { "off" }
+                " Capture: {capture}  ·  Context: {}  ·  Model: {}",
+                if self.include { "on" } else { "off" },
+                self.backend
+                    .as_ref()
+                    .map(|backend| backend.model.as_str())
+                    .unwrap_or("not set")
             ),
         )?;
         let navigation = TABS
@@ -558,15 +585,26 @@ impl<'a> App<'a> {
         } else {
             match self.tab {
                 0 => {
-                    if self.turns.is_empty() {
-                        body.push((DIM, "Ask about Linux, or switch to Last failure to diagnose a captured command.".into()));
+                    if self.turns.is_empty() && self.local_answer.is_none() {
+                        body.push((DIM, "Ask about Linux, recap this shell with /activity, or look up offline recipes with /linux.".into()));
                     }
                     for (question, answer) in &self.turns {
                         body.push((MINT, format!("You   {question}")));
                         body.push((Color::Reset, format!("Rook  {}", display_answer(answer))));
                         body.push((DIM, String::new()));
                     }
-                    footer = "Enter send · Tab view · Ctrl+Y copy · Esc quit";
+                    if let Some(answer) = &self.local_answer {
+                        body.push((MINT, "LOCAL ANSWER · NO MODEL REQUEST".into()));
+                        body.push((
+                            Color::Reset,
+                            if answer.starts_with("Linux reference: ") {
+                                display_answer(answer)
+                            } else {
+                                answer.clone()
+                            },
+                        ));
+                    }
+                    footer = "Enter send · /activity · /linux · /model · Tab view";
                 }
                 1 => {
                     if let Some(failure) = &self.failure {
