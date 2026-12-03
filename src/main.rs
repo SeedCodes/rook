@@ -1,6 +1,7 @@
 mod backend;
 mod harness;
 mod providers;
+mod semantic;
 mod state;
 mod workbench;
 
@@ -199,22 +200,28 @@ fn ask(
                 .into(),
         );
     }
-    let mut messages = backend::messages(snapshot.as_ref(), event.as_ref())?;
-    messages.push(Message::new("user", harness::augment(&question)));
-    println!("{}", backend.ask(&messages)?);
+    if event.is_some() {
+        let mut messages = backend::messages(snapshot.as_ref(), event.as_ref())?;
+        messages.push(Message::new("user", harness::augment(&question)));
+        println!("{}", backend.ask(&messages)?);
+    } else {
+        let mut messages = semantic::messages(snapshot.as_ref())?;
+        messages.push(Message::new("user", harness::augment(&question)));
+        println!("{}", semantic::ask(dir, &backend, &messages)?.text());
+    }
     Ok(())
 }
 
 fn chat(dir: &Path, context: bool, question: Vec<String>) -> Result<()> {
     let snapshot = load_context(dir, context)?;
     let backend = Profiles::load(dir)?.backend(dir, None)?;
-    let mut messages = backend::messages(snapshot.as_ref(), None)?;
+    let mut messages = semantic::messages(snapshot.as_ref())?;
     let prefix = messages.len();
     let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
 
     if interactive {
         println!(
-            "ROOK  /  {}  /  {}\n/reset clears this conversation • /quit exits",
+            "ROOK  /  {}  /  {}\n/clear clears chat • /activity recaps this shell • /quit exits",
             backend.model,
             if context {
                 "system context on"
@@ -246,9 +253,13 @@ fn chat(dir: &Path, context: bool, question: Vec<String>) -> Result<()> {
         match input.trim() {
             "" => continue,
             "/quit" | "exit" | "quit" => break,
-            "/reset" => {
+            question if harness::reset_requested(question) => {
                 messages.truncate(prefix);
                 if interactive {
+                    if io::stdout().is_terminal() {
+                        print!("\x1b[2J\x1b[H");
+                        io::stdout().flush()?;
+                    }
                     println!("Conversation cleared.");
                 }
             }
@@ -258,14 +269,18 @@ fn chat(dir: &Path, context: bool, question: Vec<String>) -> Result<()> {
                     continue;
                 }
                 messages.push(Message::new("user", harness::augment(question)));
-                match backend.ask(&messages) {
-                    Ok(answer) => {
+                match semantic::ask(dir, &backend, &messages) {
+                    Ok(semantic::Reply::Local(answer)) => {
+                        println!("{answer}");
+                        messages.pop();
+                    }
+                    Ok(semantic::Reply::General(answer)) => {
                         if interactive {
                             println!("rook › {answer}\n");
                         } else {
                             println!("{answer}");
                         }
-                        messages.push(Message::new("assistant", answer));
+                        messages.push(semantic::prior_reply(&answer));
                         if messages.len() > prefix + 16 {
                             messages.drain(prefix..prefix + 2);
                         }

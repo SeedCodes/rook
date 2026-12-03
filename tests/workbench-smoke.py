@@ -30,8 +30,17 @@ class Provider(BaseHTTPRequestHandler):
         assert self.headers["Authorization"] == "Bearer test-key"
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert request["model"] == "replacement"
-        assert request["messages"][-1]["content"] == "Hello"
-        self.respond({"choices": [{"message": {"content": "Mock reply <cmd>pwd</cmd>"}}]})
+        question = request["messages"][-1]["content"]
+        assert "cd /tmp" not in json.dumps(request)
+        assert "/home/example" not in json.dumps(request)
+        routes = {
+            "who are you": {"kind": "identity"},
+            "what i did previously": {"kind": "activity"},
+            "What was the most recent thing I typed?": {"kind": "last"},
+            "How does this tool work?": {"kind": "answer", "text": "Mock reply <cmd>pwd</cmd>"},
+        }
+        self.respond({"choices": [{"message": {"content": json.dumps(routes[question])}}]})
+
 
     def respond(self, value):
         data = json.dumps(value).encode()
@@ -45,6 +54,19 @@ with tempfile.TemporaryDirectory() as home, ThreadingHTTPServer(("127.0.0.1", 0)
     threading.Thread(target=provider.serve_forever, daemon=True).start()
     env = dict(os.environ, ROOK_HOME=home, TERM="xterm-256color", ROOK_SMOKE_KEY="test-key")
     binary = str(Path(sys.argv[1]).resolve())
+    env.update(ROOK_SESSION="17", ROOK_CAPTURE_ACTIVE="1")
+    for command, directory in [
+        ("cd ..", "/home/example/storage"),
+        ("cd ..", "/home/example"),
+        ("cd Desktop", "/home/example/Desktop"),
+        ("ls", "/home/example/Desktop"),
+        ("cd project", "/home/example/Desktop/project"),
+        ("ls", "/home/example/Desktop/project"),
+    ]:
+        subprocess.run(
+            [binary, "capture", "--session", "17", "--exit-code", "0",
+             f"--cwd={directory}", "--", command], env=env, check=True
+        )
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
     child = subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave, env=env)
@@ -94,9 +116,17 @@ with tempfile.TemporaryDirectory() as home, ThreadingHTTPServer(("127.0.0.1", 0)
         expect(b"Ask about Linux")
         send(b"/model\r")
         expect(b"Configured model: replacement")
-        send(b"What did I just do?\r")
-        expect(b"No capture session is available")
-        send(b"Hello\r")
+        send(b"who are you\r")
+        expect(b"I'm Rook")
+        send(b"what i did previously\r")
+        expect(b"Last 6 captured commands")
+        send(b"What was the most recent thing I typed?\r")
+        expect(b"Last 1 captured command")
+        send(b"cls\r")
+        expect(b"Conversation cleared")
+        send(b"\x1bOQ")  # F2: Activity must be independent of phrasing.
+        expect(b"Last 6 captured commands")
+        send(b"How does this tool work?\r")
         expect(b"SUGGESTED COMMAND")
         send(b"\x19")
         expect(b"\x1b]52;c;cHdk\x07")
